@@ -1,0 +1,374 @@
+import Foundation
+import UIKit
+import Display
+import SwiftSignalKit
+import TelegramCore
+import TelegramPresentationData
+import ItemListUI
+import PresentationDataUtils
+import AccountContext
+
+private final class CustomLauncherSettingsArguments {
+    let openGiftWardrobe: () -> Void
+    let openChannelSubscribers: () -> Void
+    let openCustomStars: () -> Void
+    let updateHideOnline: (Bool) -> Void
+    let updateDontMarkRead: (Bool) -> Void
+    let updateHideTyping: (Bool) -> Void
+    let updateAnonymousStories: (Bool) -> Void
+    let updateAntiDelete: (Bool) -> Void
+    let updateBypassCopyProtection: (Bool) -> Void
+    let updateShowSeconds: (Bool) -> Void
+    let updateVisualGiftSending: (Bool) -> Void
+    let updateCustomStatusEnabled: (Bool) -> Void
+    let updateCustomStatusText: (String) -> Void
+
+    init(
+        openGiftWardrobe: @escaping () -> Void,
+        openChannelSubscribers: @escaping () -> Void,
+        openCustomStars: @escaping () -> Void,
+        updateHideOnline: @escaping (Bool) -> Void,
+        updateDontMarkRead: @escaping (Bool) -> Void,
+        updateHideTyping: @escaping (Bool) -> Void,
+        updateAnonymousStories: @escaping (Bool) -> Void,
+        updateAntiDelete: @escaping (Bool) -> Void,
+        updateBypassCopyProtection: @escaping (Bool) -> Void,
+        updateShowSeconds: @escaping (Bool) -> Void,
+        updateVisualGiftSending: @escaping (Bool) -> Void,
+        updateCustomStatusEnabled: @escaping (Bool) -> Void,
+        updateCustomStatusText: @escaping (String) -> Void
+    ) {
+        self.openGiftWardrobe = openGiftWardrobe
+        self.openChannelSubscribers = openChannelSubscribers
+        self.openCustomStars = openCustomStars
+        self.updateHideOnline = updateHideOnline
+        self.updateDontMarkRead = updateDontMarkRead
+        self.updateHideTyping = updateHideTyping
+        self.updateAnonymousStories = updateAnonymousStories
+        self.updateAntiDelete = updateAntiDelete
+        self.updateBypassCopyProtection = updateBypassCopyProtection
+        self.updateShowSeconds = updateShowSeconds
+        self.updateVisualGiftSending = updateVisualGiftSending
+        self.updateCustomStatusEnabled = updateCustomStatusEnabled
+        self.updateCustomStatusText = updateCustomStatusText
+    }
+}
+
+private enum CustomLauncherSettingsSection: Int32 {
+    case wardrobe
+    case ghost
+    case features
+    case customStatus
+    case accounts
+}
+
+private enum CustomLauncherSettingsEntry: ItemListNodeEntry {
+    case wardrobeHeader
+    case wardrobeItem(enabled: Bool, count: Int)
+    case wardrobeFooter
+
+    case ghostHeader
+    case hideOnline(Bool)
+    case dontMarkRead(Bool)
+    case hideTyping(Bool)
+    case anonymousStories(Bool)
+    case ghostFooter
+
+    case featuresHeader
+    case antiDelete(Bool)
+    case bypassCopyProtection(Bool)
+    case showSeconds(Bool)
+    case visualGiftSending(Bool)
+    case featuresFooter
+
+    case customStatusHeader
+    case customStatusEnabled(Bool)
+    case customStatusText(String)
+    case channelSubscribers(count: Int)
+    case customStars(enabled: Bool)
+    case customStatusFooter
+
+    case accountsHeader
+    case accountsLimitInfo
+    case accountsFooter
+
+    var section: ItemListSectionId {
+        switch self {
+        case .wardrobeHeader, .wardrobeItem, .wardrobeFooter:
+            return CustomLauncherSettingsSection.wardrobe.rawValue
+        case .ghostHeader, .hideOnline, .dontMarkRead, .hideTyping, .anonymousStories, .ghostFooter:
+            return CustomLauncherSettingsSection.ghost.rawValue
+        case .featuresHeader, .antiDelete, .bypassCopyProtection, .showSeconds, .visualGiftSending, .featuresFooter:
+            return CustomLauncherSettingsSection.features.rawValue
+        case .customStatusHeader, .customStatusEnabled, .customStatusText, .channelSubscribers, .customStars, .customStatusFooter:
+            return CustomLauncherSettingsSection.customStatus.rawValue
+        case .accountsHeader, .accountsLimitInfo, .accountsFooter:
+            return CustomLauncherSettingsSection.accounts.rawValue
+        }
+    }
+
+    var stableId: Int32 {
+        switch self {
+        case .wardrobeHeader:
+            return 0
+        case .wardrobeItem:
+            return 1
+        case .wardrobeFooter:
+            return 2
+        case .ghostHeader:
+            return 3
+        case .hideOnline:
+            return 4
+        case .dontMarkRead:
+            return 5
+        case .hideTyping:
+            return 6
+        case .anonymousStories:
+            return 7
+        case .ghostFooter:
+            return 8
+        case .featuresHeader:
+            return 9
+        case .antiDelete:
+            return 10
+        case .bypassCopyProtection:
+            return 11
+        case .showSeconds:
+            return 12
+        case .featuresFooter:
+            return 13
+        case .customStatusHeader:
+            return 14
+        case .customStatusEnabled:
+            return 15
+        case .customStatusText:
+            return 16
+        case .channelSubscribers:
+            return 17
+        case .customStars:
+            return 18
+        case .customStatusFooter:
+            return 19
+        case .accountsHeader:
+            return 20
+        case .accountsLimitInfo:
+            return 21
+        case .accountsFooter:
+            return 22
+        case .visualGiftSending:
+            return 23
+        }
+    }
+
+    static func < (lhs: CustomLauncherSettingsEntry, rhs: CustomLauncherSettingsEntry) -> Bool {
+        return lhs.stableId < rhs.stableId
+    }
+
+    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
+        let arguments = arguments as! CustomLauncherSettingsArguments
+        switch self {
+        case .wardrobeHeader:
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "ГАРДЕРОБ ПОДАРКОВ", sectionId: self.section)
+        case let .wardrobeItem(enabled, count):
+            let statusLabel = enabled ? "Вкл (\(count))" : (count > 0 ? "\(count)" : "Выкл")
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Примерочная подарков", label: statusLabel, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                arguments.openGiftWardrobe()
+            })
+        case .wardrobeFooter:
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Визуальный подбор комбинаций подарков для вашего профиля: добавляйте по ссылке t.me/nft/... или прямо из чужих профилей."), sectionId: self.section)
+        case .ghostHeader:
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "РЕЖИМ ПРИЗРАКА", sectionId: self.section)
+        case let .hideOnline(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Не светить онлайн", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.updateHideOnline(value)
+            })
+        case let .dontMarkRead(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Не читать сообщения", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.updateDontMarkRead(value)
+            })
+        case let .hideTyping(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Скрывать «печатает...»", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.updateHideTyping(value)
+            })
+        case let .anonymousStories(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Анонимный просмотр историй", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.updateAnonymousStories(value)
+            })
+        case .ghostFooter:
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Клиент не отправляет на сервер статус «в сети», отметки о прочтении, статус набора текста и просмотры историй."), sectionId: self.section)
+        case .featuresHeader:
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "ФИШКИ И СООБЩЕНИЯ", sectionId: self.section)
+        case let .antiDelete(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Антиудаление сообщений", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.updateAntiDelete(value)
+            })
+        case let .bypassCopyProtection(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Обход запрета копирования", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.updateBypassCopyProtection(value)
+            })
+        case let .showSeconds(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Секунды во времени сообщений", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.updateShowSeconds(value)
+            })
+        case let .visualGiftSending(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Визуальная отправка подарков", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.updateVisualGiftSending(value)
+            })
+        case .featuresFooter:
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Антиудаление сохраняет удалённые собеседником сообщения локально. Обход копирования разблокирует копирование и пересылку в защищённых чатах. Визуальная отправка: при «отправке» подарка звёзды не списываются, подарок лишь отображается в профиле получателя на вашем устройстве."), sectionId: self.section)
+        case .customStatusHeader:
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "КАСТОМНЫЙ СТАТУС", sectionId: self.section)
+        case let .customStatusEnabled(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Заменять текст статуса", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.updateCustomStatusEnabled(value)
+            })
+        case let .customStatusText(text):
+            return ItemListSingleLineInputItem(
+                presentationData: presentationData,
+                systemStyle: .glass,
+                title: NSAttributedString(string: "Текст:", textColor: presentationData.theme.list.itemPrimaryTextColor),
+                text: text,
+                placeholder: "Например: котик",
+                type: .regular(capitalization: false, autocorrection: false),
+                returnKeyType: .done,
+                spacing: 8.0,
+                clearType: .onFocus,
+                maxLength: 64,
+                sectionId: self.section,
+                textUpdated: { updatedText in
+                    arguments.updateCustomStatusText(updatedText)
+                },
+                action: {}
+            )
+        case let .channelSubscribers(count):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Подписчики каналов", label: count > 0 ? "\(count)" : "Выкл", sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                arguments.openChannelSubscribers()
+            })
+        case let .customStars(enabled):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Визуальные звёзды", label: enabled ? "Вкл" : "Выкл", sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                arguments.openCustomStars()
+            })
+        case .customStatusFooter:
+            return ItemListTextItem(presentationData: presentationData, text: .plain("В интерфейсе вместо «в сети» и «был(а) недавно» будет отображаться ваш текст. Видно локально в этом клиенте."), sectionId: self.section)
+        case .accountsHeader:
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "АККАУНТЫ", sectionId: self.section)
+        case .accountsLimitInfo:
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Максимум аккаунтов", label: "999", sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+        case .accountsFooter:
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Ограничение на добавление аккаунтов увеличено до 999."), sectionId: self.section)
+        }
+    }
+}
+
+private func customLauncherSettingsEntries(state: CustomLauncherSettingsState, wardrobeCount: Int) -> [CustomLauncherSettingsEntry] {
+    var entries: [CustomLauncherSettingsEntry] = []
+
+    entries.append(.wardrobeHeader)
+    entries.append(.wardrobeItem(enabled: state.giftWardrobeEnabled, count: wardrobeCount))
+    entries.append(.wardrobeFooter)
+
+    entries.append(.ghostHeader)
+    entries.append(.hideOnline(state.hideOnlineStatus))
+    entries.append(.dontMarkRead(state.dontMarkRead))
+    entries.append(.hideTyping(state.hideTypingStatus))
+    entries.append(.anonymousStories(state.anonymousStories))
+    entries.append(.ghostFooter)
+
+    entries.append(.featuresHeader)
+    entries.append(.antiDelete(state.antiDeleteMessages))
+    entries.append(.bypassCopyProtection(state.bypassCopyProtection))
+    entries.append(.showSeconds(state.showSecondsInTimestamps))
+    entries.append(.visualGiftSending(state.visualGiftSending))
+    entries.append(.featuresFooter)
+
+    entries.append(.customStatusHeader)
+    entries.append(.customStatusEnabled(state.customStatusEnabled))
+    entries.append(.customStatusText(state.customStatusText))
+    entries.append(.channelSubscribers(count: state.channelSubscribersOverrides.count))
+    entries.append(.customStars(enabled: state.customStarsBalanceEnabled || state.customStarRatingEnabled))
+    entries.append(.customStatusFooter)
+
+    entries.append(.accountsHeader)
+    entries.append(.accountsLimitInfo)
+    entries.append(.accountsFooter)
+
+    return entries
+}
+
+public func customLauncherSettingsController(context: AccountContext) -> ViewController {
+    var pushControllerImpl: ((ViewController) -> Void)?
+
+    let arguments = CustomLauncherSettingsArguments(
+        openGiftWardrobe: {
+            pushControllerImpl?(giftWardrobeController(context: context))
+        },
+        openChannelSubscribers: {
+            pushControllerImpl?(channelSubscribersOverrideController(context: context))
+        },
+        openCustomStars: {
+            pushControllerImpl?(customStarsSettingsController(context: context))
+        },
+        updateHideOnline: { value in
+            CustomLauncherSettings.shared.update { $0.hideOnlineStatus = value }
+        },
+        updateDontMarkRead: { value in
+            CustomLauncherSettings.shared.update { $0.dontMarkRead = value }
+        },
+        updateHideTyping: { value in
+            CustomLauncherSettings.shared.update { $0.hideTypingStatus = value }
+        },
+        updateAnonymousStories: { value in
+            CustomLauncherSettings.shared.update { $0.anonymousStories = value }
+        },
+        updateAntiDelete: { value in
+            CustomLauncherSettings.shared.update { $0.antiDeleteMessages = value }
+        },
+        updateBypassCopyProtection: { value in
+            CustomLauncherSettings.shared.update { $0.bypassCopyProtection = value }
+        },
+        updateShowSeconds: { value in
+            CustomLauncherSettings.shared.update { $0.showSecondsInTimestamps = value }
+        },
+        updateVisualGiftSending: { value in
+            CustomLauncherSettings.shared.update { $0.visualGiftSending = value }
+        },
+        updateCustomStatusEnabled: { value in
+            CustomLauncherSettings.shared.update { $0.customStatusEnabled = value }
+        },
+        updateCustomStatusText: { value in
+            CustomLauncherSettings.shared.update { $0.customStatusText = value }
+        }
+    )
+
+    let signal = combineLatest(queue: .mainQueue(),
+        context.sharedContext.presentationData,
+        CustomLauncherSettings.shared.signal,
+        GiftWardrobeStorage.shared.signal,
+        GiftWardrobeStorage.shared.targetSignal
+    )
+    |> deliverOnMainQueue
+    |> map { presentationData, settingsState, wardrobeMap, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let targetPeerId = GiftWardrobeStorage.shared.effectiveTargetPeerId(default: context.account.peerId)
+        let wardrobeCount = wardrobeMap[targetPeerId.toInt64()]?.count ?? 0
+        let controllerState = ItemListControllerState(
+            presentationData: ItemListPresentationData(presentationData),
+            title: .text("Мод / Призрак"),
+            leftNavigationButton: nil,
+            rightNavigationButton: nil,
+            backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back)
+        )
+        let listState = ItemListNodeState(
+            presentationData: ItemListPresentationData(presentationData),
+            entries: customLauncherSettingsEntries(state: settingsState, wardrobeCount: wardrobeCount),
+            style: .blocks,
+            animateChanges: true
+        )
+        return (controllerState, (listState, arguments))
+    }
+
+    let controller = ItemListController(context: context, state: signal)
+    pushControllerImpl = { [weak controller] target in
+        controller?.push(target)
+    }
+    return controller
+}

@@ -1,0 +1,180 @@
+name: Build GhostGram IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_bundle_id:
+        description: 'Target Bundle ID for sideloading'
+        required: true
+        default: 'com.cevlxd.ghostgram'
+  push:
+    branches: [ master, main ]
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Free up disk space on runner
+        run: |
+          df -h
+          sudo rm -rf /usr/local/lib/android || true
+          sudo rm -rf /Users/runner/Library/Android || true
+          sudo rm -rf /Applications/Android* || true
+          sudo rm -rf /usr/local/share/dotnet || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Select Xcode
+        run: |
+          XCODE_VERSION=$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')
+          if [ -d "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer" ]; then
+            sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+            sudo xcode-select -s "/Applications/Xcode.app/Contents/Developer"
+          else
+            LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+            sudo xcode-select -s "${LATEST_XCODE}/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Restore Bazel cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-cache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-cache-${{ runner.os }}-
+
+      - name: Prepare build configuration
+        env:
+          SECRET_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          SECRET_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          python3 - << 'PY'
+          import json, os
+          cfg_path = "build-system/custom-configuration.json"
+          with open(cfg_path, "r") as f:
+              cfg = json.load(f)
+          if os.environ.get("SECRET_API_ID"):
+              cfg["api_id"] = os.environ["SECRET_API_ID"].strip()
+          if os.environ.get("SECRET_API_HASH"):
+              cfg["api_hash"] = os.environ["SECRET_API_HASH"].strip()
+          with open(cfg_path, "w") as f:
+              json.dump(cfg, f, indent="\t")
+          print("Using bundle_id for fake-codesigning:", cfg["bundle_id"])
+          PY
+
+      - name: Build Telegram IPA
+        run: |
+          BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
+          BUILD_NUMBER="$((BUILD_NUMBER_OFFSET + ${GITHUB_RUN_NUMBER:-1}))"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion \
+            --cacheDir="$HOME/telegram-bazel-cache" \
+            build \
+            --configurationPath="build-system/custom-configuration.json" \
+            --codesigningInformationPath="build-system/fake-codesigning" \
+            --configuration=release_arm64 \
+            --buildNumber="$BUILD_NUMBER" \
+            --outputBuildArtifactsPath="build/artifacts"
+
+      - name: Retarget Bundle ID for Sideloadly
+        env:
+          TARGET_BUNDLE_ID: ${{ github.event.inputs.target_bundle_id || 'com.cevlxd.ghostgram' }}
+        run: |
+          rm -rf build/retarget_ipa
+          mkdir -p build/retarget_ipa
+          unzip -q build/artifacts/Telegram.ipa -d build/retarget_ipa
+
+          python3 - << 'PY'
+          import os, plistlib, shutil, subprocess, tempfile
+
+          work_dir = "build/retarget_ipa"
+          old_id = "ph.telegra.Telegraph"
+          new_id = os.environ["TARGET_BUNDLE_ID"].strip()
+
+          for root, dirs, files in os.walk(work_dir):
+              for d in list(dirs):
+                  if d == "_CodeSignature":
+                      shutil.rmtree(os.path.join(root, d))
+                      dirs.remove(d)
+              for fn in files:
+                  full_path = os.path.join(root, fn)
+                  if fn == "embedded.mobileprovision":
+                      os.remove(full_path)
+                  elif fn == "Info.plist":
+                      with open(full_path, "rb") as f:
+                          plist = plistlib.load(f)
+                      bid = plist.get("CFBundleIdentifier")
+                      if isinstance(bid, str) and bid.startswith(old_id):
+                          plist["CFBundleIdentifier"] = new_id + bid[len(old_id):]
+                      companion = plist.get("WKCompanionAppBundleIdentifier")
+                      if isinstance(companion, str) and companion.startswith(old_id):
+                          plist["WKCompanionAppBundleIdentifier"] = new_id + companion[len(old_id):]
+                      bg_ids = plist.get("BGTaskSchedulerPermittedIdentifiers")
+                      if isinstance(bg_ids, list):
+                          plist["BGTaskSchedulerPermittedIdentifiers"] = [
+                              (new_id + item[len(old_id):]) if isinstance(item, str) and item.startswith(old_id) else item
+                              for item in bg_ids
+                          ]
+                      with open(full_path, "wb") as f:
+                          plistlib.dump(plist, f)
+
+          # Rewrite embedded Mach-O entitlements without App Groups so free Apple ID sideloads (Impactor/Sideloadly)
+          # never fail with Developer API error 35; AppDelegate falls back to the app's sandbox container at runtime.
+          ent_targets = [
+              ("Payload/Telegram.app/Telegram", f"C67CF9S4VU.{new_id}", False),
+              ("Payload/Telegram.app/PlugIns/WidgetExtension.appex/WidgetExtension", f"C67CF9S4VU.{new_id}.Widget", True),
+              ("Payload/Telegram.app/PlugIns/BroadcastUploadExtension.appex/BroadcastUploadExtension", f"C67CF9S4VU.{new_id}.BroadcastUpload", True),
+              ("Payload/Telegram.app/PlugIns/IntentsExtension.appex/IntentsExtension", f"C67CF9S4VU.{new_id}.SiriIntents", True),
+              ("Payload/Telegram.app/PlugIns/NotificationContentExtension.appex/NotificationContentExtension", f"C67CF9S4VU.{new_id}.NotificationContent", True),
+              ("Payload/Telegram.app/PlugIns/NotificationServiceExtensionv1.appex/NotificationServiceExtensionv1", f"C67CF9S4VU.{new_id}.NotificationService", True),
+              ("Payload/Telegram.app/PlugIns/ShareExtension.appex/ShareExtension", f"C67CF9S4VU.{new_id}.Share", False),
+          ]
+          for rel_path, app_id, has_keychain in ent_targets:
+              full_path = os.path.join(work_dir, rel_path)
+              if not os.path.exists(full_path):
+                  continue
+              ent = {
+                  "application-identifier": app_id,
+                  "get-task-allow": False,
+              }
+              if has_keychain:
+                  ent["com.apple.developer.team-identifier"] = "C67CF9S4VU"
+                  ent["keychain-access-groups"] = ["C67CF9S4VU.*", "com.apple.token"]
+              with tempfile.TemporaryDirectory() as tmp_dir:
+                  ent_path = os.path.join(tmp_dir, "ent.plist")
+                  tmp_bin = os.path.join(tmp_dir, os.path.basename(full_path))
+                  with open(ent_path, "wb") as f:
+                      plistlib.dump(ent, f)
+                  shutil.copy2(full_path, tmp_bin)
+                  subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements", ent_path, tmp_bin], check=True)
+                  shutil.copy2(tmp_bin, full_path)
+          print(f"Updated Info.plist and embedded entitlements to {new_id}")
+          PY
+
+          (cd build/retarget_ipa && zip -qry ../artifacts/GhostGram.ipa Payload)
+
+      - name: Save Bazel cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-cache-${{ runner.os }}-${{ github.run_id }}
+
+      - name: Upload GhostGram IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GhostGram-IPA-${{ env.BUILD_NUMBER }}
+          path: build/artifacts/GhostGram.ipa
+          retention-days: 14
