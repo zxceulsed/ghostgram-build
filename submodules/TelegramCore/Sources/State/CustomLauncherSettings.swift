@@ -487,7 +487,7 @@ public final class GiftWardrobeStorage {
         let unpinned = items.filter { !$0.pinnedToTop }
         return (pinned + unpinned).map { item in
             ProfileGiftsContext.State.StarGift(
-                gift: .unique(item.uniqueGift.withVisualOwner(EnginePeer.Id(peerId))),
+                gift: .unique(item.uniqueGift.withVisualOwner(peerId)),
                 reference: nil,
                 fromPeer: nil,
                 date: item.addedAt,
