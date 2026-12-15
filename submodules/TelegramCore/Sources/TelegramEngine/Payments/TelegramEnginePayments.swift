@@ -211,6 +211,10 @@ public extension TelegramEngine {
         public func buyStarGift(slug: String, peerId: EnginePeer.Id, price: CurrencyAmount?, hideName: Bool = true, text: String? = nil, entities: [MessageTextEntity]? = nil) -> Signal<Never, BuyStarGiftError> {
             return _internal_buyStarGift(account: self.account, slug: slug, peerId: peerId, price: price, hideName: hideName, text: text, entities: entities)
         }
+
+        public func addVisualStarGiftMessage(peerId: EnginePeer.Id, gift: StarGift.Gift, text: String?, entities: [MessageTextEntity]?, hideName: Bool, includeUpgrade: Bool) -> Signal<Never, NoError> {
+            return _internal_addVisualStarGiftMessage(account: self.account, peerId: peerId, gift: gift, text: text, entities: entities, hideName: hideName, includeUpgrade: includeUpgrade)
+        }
         
         public func upgradeStarGift(formId: Int64?, reference: StarGiftReference, keepOriginalInfo: Bool) -> Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError> {
             return _internal_upgradeStarGift(account: self.account, formId: formId, reference: reference, keepOriginalInfo: keepOriginalInfo)

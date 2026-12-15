@@ -871,6 +871,34 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.feeBps = feeBps
             self.craftChancePermille = craftChancePermille
         }
+
+        public func withVisualOwner(_ peerId: EnginePeer.Id) -> UniqueGift {
+            return UniqueGift(
+                id: self.id,
+                giftId: self.giftId,
+                title: self.title,
+                number: self.number,
+                slug: self.slug,
+                owner: .peerId(peerId),
+                attributes: self.attributes,
+                availability: self.availability,
+                giftAddress: nil,
+                resellAmounts: nil,
+                resellForTonOnly: false,
+                releasedBy: self.releasedBy,
+                valueAmount: self.valueAmount,
+                valueCurrency: self.valueCurrency,
+                valueUsdAmount: self.valueUsdAmount,
+                flags: self.flags.subtracting([.isOnchainSale, .isFixedSale, .isMySale]),
+                themePeerId: self.themePeerId,
+                peerColor: self.peerColor,
+                hostPeerId: nil,
+                minOfferStars: nil,
+                minOfferNanotons: nil,
+                feeBps: nil,
+                craftChancePermille: self.craftChancePermille
+            )
+        }
         
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -1731,6 +1759,66 @@ public enum UpgradeStarGiftError {
     case alreadyUpgraded
 }
 
+func _internal_addVisualStarGiftMessage(
+    account: Account,
+    peerId: EnginePeer.Id,
+    gift: StarGift.Gift,
+    text: String?,
+    entities: [MessageTextEntity]?,
+    hideName: Bool,
+    includeUpgrade: Bool
+) -> Signal<Never, NoError> {
+    return account.postbox.transaction { transaction -> Void in
+        let timestamp = Int32(Date().timeIntervalSince1970)
+        let randomId = Int64.random(in: 1 ..< Int64.max)
+        let action = TelegramMediaAction(action: .starGift(
+            gift: .generic(gift),
+            convertStars: gift.convertStars,
+            text: text,
+            entities: text != nil ? entities : nil,
+            nameHidden: hideName,
+            savedToProfile: true,
+            converted: false,
+            upgraded: false,
+            canUpgrade: false,
+            upgradeStars: includeUpgrade ? gift.upgradeStars : nil,
+            isRefunded: false,
+            isPrepaidUpgrade: false,
+            upgradeMessageId: nil,
+            peerId: nil,
+            senderId: hideName ? nil : account.peerId,
+            savedId: nil,
+            prepaidUpgradeHash: nil,
+            giftMessageId: nil,
+            upgradeSeparate: false,
+            isAuctionAcquired: false,
+            toPeerId: peerId,
+            number: nil
+        ))
+        let message = StoreMessage(
+            peerId: peerId,
+            namespace: Namespaces.Message.Local,
+            customStableId: nil,
+            globallyUniqueId: randomId,
+            groupingKey: nil,
+            threadId: nil,
+            timestamp: timestamp,
+            flags: [],
+            tags: [],
+            globalTags: [],
+            localTags: [],
+            forwardInfo: nil,
+            authorId: account.peerId,
+            text: "",
+            attributes: [],
+            media: [action]
+        )
+        let _ = transaction.addMessages([message], location: .Random)
+        updatePeerChatInclusionWithMinTimestamp(transaction: transaction, id: peerId, minTimestamp: timestamp, forceRootGroupIfNotExists: true)
+    }
+    |> ignoreValues
+}
+
 func _internal_buyStarGift(account: Account, slug: String, peerId: EnginePeer.Id, price: CurrencyAmount?, hideName: Bool = true, text: String? = nil, entities: [MessageTextEntity]? = nil) -> Signal<Never, BuyStarGiftError> {
     let source: BotPaymentInvoiceSource = .starGiftResale(slug: slug, toPeerId: peerId, ton: price?.currency == .ton, hideName: hideName, text: text, entities: entities)
     return _internal_fetchBotPaymentForm(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, source: source, themeParams: nil)
@@ -2190,6 +2278,7 @@ private final class ProfileGiftsContextImpl {
     private var filteredDataState: ProfileGiftsContext.State.DataState = .ready(canLoadMore: true, nextOffset: nil)
     
     private var notificationsEnabled: Bool?
+    private var visualPeers: [PeerId: EnginePeer] = [:]
     
     var _state: ProfileGiftsContext.State?
     private let stateValue = Promise<ProfileGiftsContext.State>()
@@ -2219,9 +2308,33 @@ private final class ProfileGiftsContextImpl {
             guard let self, self.account === update.account, self.peerId == update.peerId else { return }
             self.updateUniqueGiftLocally(reference: update.reference, gift: update.gift, confirmed: true)
         }))
+        let visualAccount = self.account
+        let visualTargetPeerId = self.peerId
         self.wardrobeDisposable.set((combineLatest(CustomLauncherSettings.shared.signal, GiftWardrobeStorage.shared.signal, VisualSentGiftStorage.shared.signal)
-        |> deliverOn(self.queue)).start(next: { [weak self] _, _, _ in
-            self?.pushState()
+        |> mapToSignal { _, _, _ -> Signal<[PeerId: EnginePeer], NoError> in
+            var peerIds = Set<PeerId>()
+            peerIds.insert(visualAccount.peerId)
+            for item in VisualSentGiftStorage.shared.items(for: visualTargetPeerId) {
+                if let fromId = item.fromPeerId {
+                    peerIds.insert(PeerId(fromId))
+                }
+            }
+            return visualAccount.postbox.transaction { transaction -> [PeerId: EnginePeer] in
+                var map: [PeerId: EnginePeer] = [:]
+                for id in peerIds {
+                    if let peer = transaction.getPeer(id) {
+                        map[id] = EnginePeer(peer)
+                    }
+                }
+                return map
+            }
+        }
+        |> deliverOn(self.queue)).start(next: { [weak self] peerMap in
+            guard let self else {
+                return
+            }
+            self.visualPeers = peerMap
+            self.pushState()
         }))
         self.loadMore()
     }
@@ -3105,7 +3218,7 @@ private final class ProfileGiftsContextImpl {
             }
         }
         
-        let visualSentGifts = VisualSentGiftStorage.shared.asProfileGifts(for: self.peerId)
+        let visualSentGifts = VisualSentGiftStorage.shared.asProfileGifts(for: self.peerId, peerMap: self.visualPeers)
         if !visualSentGifts.isEmpty {
             effectiveGifts = visualSentGifts + effectiveGifts
             effectiveCount = Int32(effectiveGifts.count)

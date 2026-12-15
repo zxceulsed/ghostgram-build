@@ -528,33 +528,111 @@ private final class GiftSetupScreenComponent: Component {
                 }
                 
                 let visualText = textInputText.string.isEmpty ? nil : textInputText.string
-                VisualSentGiftStorage.shared.add(gift: genericGift, text: visualText, hideName: self.hideName, for: peerId)
+                VisualSentGiftStorage.shared.add(gift: genericGift, text: visualText, hideName: self.hideName, fromPeerId: context.account.peerId, for: peerId)
                 
-                let recipientTitle = self.peerMap[peerId]?.compactDisplayTitle ?? ""
-                if let controller = environment.controller(), let navigationController = controller.navigationController as? NavigationController {
-                    var controllers = navigationController.viewControllers
-                    controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) && !($0 is ContactSelectionController) }
-                    navigationController.setViewControllers(controllers, animated: true)
+                self.inProgress = true
+                self.state?.updated()
+                
+                let includeUpgrade = self.includeUpgrade
+                let hideName = self.hideName
+                let completion = component.completion
+                
+                let finishVisualSend: () -> Void = { [weak self] in
+                    guard let self else {
+                        completion?()
+                        return
+                    }
+                    self.inProgress = false
+                    self.state?.updated()
                     
-                    let tooltipController = UndoOverlayController(
-                        presentationData: visualPresentationData,
-                        content: .sticker(
-                            context: context,
-                            file: genericGift.file,
-                            loop: true,
-                            title: nil,
-                            text: "Подарок визуально отправлен: \(recipientTitle)",
-                            undoText: nil,
-                            customAction: nil
-                        ),
-                        action: { _ in return true }
-                    )
-                    (navigationController.viewControllers.last as? ViewController)?.present(tooltipController, in: .current)
-                    navigationController.view.addSubview(ConfettiView(frame: navigationController.view.bounds))
-                } else {
-                    environment.controller()?.dismiss()
+                    if let controller = self.environment?.controller(), let navigationController = controller.navigationController as? NavigationController {
+                        if peerId.namespace == Namespaces.Peer.CloudChannel {
+                            var controllers = navigationController.viewControllers
+                            controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) }
+                            navigationController.setViewControllers(controllers, animated: true)
+                            
+                            let recipientTitle = self.peerMap[peerId]?.compactDisplayTitle ?? ""
+                            let tooltipController = UndoOverlayController(
+                                presentationData: visualPresentationData,
+                                content: .sticker(
+                                    context: context,
+                                    file: genericGift.file,
+                                    loop: true,
+                                    title: nil,
+                                    text: visualPresentationData.strings.Gift_Send_Success(recipientTitle, visualPresentationData.strings.Gift_Send_Success_Stars(Int32(clamping: genericGift.price))).string,
+                                    undoText: nil,
+                                    customAction: nil
+                                ),
+                                action: { _ in return true }
+                            )
+                            (navigationController.viewControllers.last as? ViewController)?.present(tooltipController, in: .current)
+                            navigationController.view.addSubview(ConfettiView(frame: navigationController.view.bounds))
+                        } else if peerId.namespace == Namespaces.Peer.CloudUser {
+                            var controllers = navigationController.viewControllers
+                            controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) && !($0 is PeerInfoScreen) && !($0 is ContactSelectionController) }
+                            var foundController = false
+                            for existingController in controllers.reversed() {
+                                if let chatController = existingController as? ChatController, case .peer(id: peerId) = chatController.chatLocation {
+                                    chatController.hintPlayNextOutgoingGift()
+                                    foundController = true
+                                    break
+                                }
+                            }
+                            if !foundController {
+                                let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peerId), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
+                                chatController.hintPlayNextOutgoingGift()
+                                controllers.append(chatController)
+                            }
+                            navigationController.setViewControllers(controllers, animated: true)
+                            
+                            if let perUserLimit = genericGift.perUserLimit {
+                                Queue.mainQueue().after(0.5) {
+                                    let remains = max(0, perUserLimit.remains - 1)
+                                    let text: String
+                                    if remains == 0 {
+                                        text = visualPresentationData.strings.Gift_Send_Limited_Success_Text_None
+                                    } else {
+                                        text = visualPresentationData.strings.Gift_Send_Limited_Success_Text(remains)
+                                    }
+                                    let tooltipController = UndoOverlayController(
+                                        presentationData: visualPresentationData,
+                                        content: .sticker(
+                                            context: context,
+                                            file: genericGift.file,
+                                            loop: true,
+                                            title: visualPresentationData.strings.Gift_Send_Limited_Success_Title,
+                                            text: text,
+                                            undoText: nil,
+                                            customAction: nil
+                                        ),
+                                        position: .top,
+                                        action: { _ in return true }
+                                    )
+                                    (navigationController.viewControllers.last as? ViewController)?.present(tooltipController, in: .current)
+                                }
+                            }
+                        } else {
+                            controller.dismiss()
+                        }
+                    } else {
+                        self.environment?.controller()?.dismiss()
+                    }
+                    completion?()
                 }
-                component.completion?()
+                
+                if peerId.namespace == Namespaces.Peer.CloudUser {
+                    let _ = (context.engine.payments.addVisualStarGiftMessage(
+                        peerId: peerId,
+                        gift: genericGift,
+                        text: visualText,
+                        entities: visualText != nil ? entities : nil,
+                        hideName: hideName,
+                        includeUpgrade: includeUpgrade
+                    )
+                    |> deliverOnMainQueue).startStandalone(completed: finishVisualSend)
+                } else {
+                    finishVisualSend()
+                }
                 return
             }
             

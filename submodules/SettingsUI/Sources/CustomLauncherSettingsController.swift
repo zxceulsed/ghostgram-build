@@ -9,6 +9,8 @@ import PresentationDataUtils
 import AccountContext
 
 private final class CustomLauncherSettingsArguments {
+    let refreshLicense: () -> Void
+    let openSalesBot: () -> Void
     let openGiftWardrobe: () -> Void
     let openChannelSubscribers: () -> Void
     let openCustomStars: () -> Void
@@ -24,6 +26,8 @@ private final class CustomLauncherSettingsArguments {
     let updateCustomStatusText: (String) -> Void
 
     init(
+        refreshLicense: @escaping () -> Void,
+        openSalesBot: @escaping () -> Void,
         openGiftWardrobe: @escaping () -> Void,
         openChannelSubscribers: @escaping () -> Void,
         openCustomStars: @escaping () -> Void,
@@ -38,6 +42,8 @@ private final class CustomLauncherSettingsArguments {
         updateCustomStatusEnabled: @escaping (Bool) -> Void,
         updateCustomStatusText: @escaping (String) -> Void
     ) {
+        self.refreshLicense = refreshLicense
+        self.openSalesBot = openSalesBot
         self.openGiftWardrobe = openGiftWardrobe
         self.openChannelSubscribers = openChannelSubscribers
         self.openCustomStars = openCustomStars
@@ -55,6 +61,7 @@ private final class CustomLauncherSettingsArguments {
 }
 
 private enum CustomLauncherSettingsSection: Int32 {
+    case license
     case wardrobe
     case ghost
     case features
@@ -63,6 +70,11 @@ private enum CustomLauncherSettingsSection: Int32 {
 }
 
 private enum CustomLauncherSettingsEntry: ItemListNodeEntry {
+    case licenseHeader
+    case licenseInfo(text: String)
+    case licenseRefresh
+    case licenseOpenBot
+
     case wardrobeHeader
     case wardrobeItem(enabled: Bool, count: Int)
     case wardrobeFooter
@@ -94,6 +106,8 @@ private enum CustomLauncherSettingsEntry: ItemListNodeEntry {
 
     var section: ItemListSectionId {
         switch self {
+        case .licenseHeader, .licenseInfo, .licenseRefresh, .licenseOpenBot:
+            return CustomLauncherSettingsSection.license.rawValue
         case .wardrobeHeader, .wardrobeItem, .wardrobeFooter:
             return CustomLauncherSettingsSection.wardrobe.rawValue
         case .ghostHeader, .hideOnline, .dontMarkRead, .hideTyping, .anonymousStories, .ghostFooter:
@@ -109,54 +123,62 @@ private enum CustomLauncherSettingsEntry: ItemListNodeEntry {
 
     var stableId: Int32 {
         switch self {
-        case .wardrobeHeader:
+        case .licenseHeader:
             return 0
-        case .wardrobeItem:
+        case .licenseInfo:
             return 1
-        case .wardrobeFooter:
+        case .licenseRefresh:
             return 2
-        case .ghostHeader:
+        case .licenseOpenBot:
             return 3
-        case .hideOnline:
+        case .wardrobeHeader:
             return 4
-        case .dontMarkRead:
+        case .wardrobeItem:
             return 5
-        case .hideTyping:
+        case .wardrobeFooter:
             return 6
-        case .anonymousStories:
+        case .ghostHeader:
             return 7
-        case .ghostFooter:
+        case .hideOnline:
             return 8
-        case .featuresHeader:
+        case .dontMarkRead:
             return 9
-        case .antiDelete:
+        case .hideTyping:
             return 10
-        case .bypassCopyProtection:
+        case .anonymousStories:
             return 11
-        case .showSeconds:
+        case .ghostFooter:
             return 12
-        case .featuresFooter:
+        case .featuresHeader:
             return 13
-        case .customStatusHeader:
+        case .antiDelete:
             return 14
-        case .customStatusEnabled:
+        case .bypassCopyProtection:
             return 15
-        case .customStatusText:
+        case .showSeconds:
             return 16
-        case .channelSubscribers:
-            return 17
-        case .customStars:
-            return 18
-        case .customStatusFooter:
-            return 19
-        case .accountsHeader:
-            return 20
-        case .accountsLimitInfo:
-            return 21
-        case .accountsFooter:
-            return 22
         case .visualGiftSending:
+            return 17
+        case .featuresFooter:
+            return 18
+        case .customStatusHeader:
+            return 19
+        case .customStatusEnabled:
+            return 20
+        case .customStatusText:
+            return 21
+        case .channelSubscribers:
+            return 22
+        case .customStars:
             return 23
+        case .customStatusFooter:
+            return 24
+        case .accountsHeader:
+            return 25
+        case .accountsLimitInfo:
+            return 26
+        case .accountsFooter:
+            return 27
         }
     }
 
@@ -167,6 +189,18 @@ private enum CustomLauncherSettingsEntry: ItemListNodeEntry {
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! CustomLauncherSettingsArguments
         switch self {
+        case .licenseHeader:
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "ПОДПИСКА GHOSTGRAM", sectionId: self.section)
+        case let .licenseInfo(text):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Лицензия", label: text, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+        case .licenseRefresh:
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Обновить статус подписки", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                arguments.refreshLicense()
+            })
+        case .licenseOpenBot:
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Продлить / Сбросить в боте", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                arguments.openSalesBot()
+            })
         case .wardrobeHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "ГАРДЕРОБ ПОДАРКОВ", sectionId: self.section)
         case let .wardrobeItem(enabled, count):
@@ -260,8 +294,26 @@ private enum CustomLauncherSettingsEntry: ItemListNodeEntry {
     }
 }
 
-private func customLauncherSettingsEntries(state: CustomLauncherSettingsState, wardrobeCount: Int) -> [CustomLauncherSettingsEntry] {
+private func formatLicenseInfo(_ licenseState: GhostLicenseState) -> String {
+    switch licenseState {
+    case let .unlocked(keyMask, plan, expiresAt, isOfflineGrace, _):
+        let formatter = DateFormatter()
+        formatter.dateFormat = "dd.MM.yyyy"
+        let dateStr = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(expiresAt)))
+        let offlineSuffix = isOfflineGrace ? " (Офлайн-режим)" : ""
+        return "\(keyMask) • \(plan) • до \(dateStr)\(offlineSuffix)"
+    case .locked:
+        return "Не активна"
+    }
+}
+
+private func customLauncherSettingsEntries(state: CustomLauncherSettingsState, wardrobeCount: Int, licenseState: GhostLicenseState) -> [CustomLauncherSettingsEntry] {
     var entries: [CustomLauncherSettingsEntry] = []
+
+    entries.append(.licenseHeader)
+    entries.append(.licenseInfo(text: formatLicenseInfo(licenseState)))
+    entries.append(.licenseRefresh)
+    entries.append(.licenseOpenBot)
 
     entries.append(.wardrobeHeader)
     entries.append(.wardrobeItem(enabled: state.giftWardrobeEnabled, count: wardrobeCount))
@@ -299,6 +351,12 @@ public func customLauncherSettingsController(context: AccountContext) -> ViewCon
     var pushControllerImpl: ((ViewController) -> Void)?
 
     let arguments = CustomLauncherSettingsArguments(
+        refreshLicense: {
+            GhostLicenseManager.shared.refreshIfNeeded(force: true)
+        },
+        openSalesBot: {
+            context.sharedContext.applicationBindings.openUrl(GhostLicenseManager.salesBotURL.absoluteString)
+        },
         openGiftWardrobe: {
             pushControllerImpl?(giftWardrobeController(context: context))
         },
@@ -344,10 +402,11 @@ public func customLauncherSettingsController(context: AccountContext) -> ViewCon
         context.sharedContext.presentationData,
         CustomLauncherSettings.shared.signal,
         GiftWardrobeStorage.shared.signal,
-        GiftWardrobeStorage.shared.targetSignal
+        GiftWardrobeStorage.shared.targetSignal,
+        GhostLicenseManager.shared.stateSignal
     )
     |> deliverOnMainQueue
-    |> map { presentationData, settingsState, wardrobeMap, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, settingsState, wardrobeMap, _, licenseState -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let targetPeerId = GiftWardrobeStorage.shared.effectiveTargetPeerId(default: context.account.peerId)
         let wardrobeCount = wardrobeMap[targetPeerId.toInt64()]?.count ?? 0
         let controllerState = ItemListControllerState(
@@ -359,7 +418,7 @@ public func customLauncherSettingsController(context: AccountContext) -> ViewCon
         )
         let listState = ItemListNodeState(
             presentationData: ItemListPresentationData(presentationData),
-            entries: customLauncherSettingsEntries(state: settingsState, wardrobeCount: wardrobeCount),
+            entries: customLauncherSettingsEntries(state: settingsState, wardrobeCount: wardrobeCount, licenseState: licenseState),
             style: .blocks,
             animateChanges: true
         )

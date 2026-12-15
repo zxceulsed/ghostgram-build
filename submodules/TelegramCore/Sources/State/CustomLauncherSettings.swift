@@ -61,6 +61,46 @@ public struct CustomLauncherSettingsState: Equatable {
         self.customStarRatingStars = customStarRatingStars
         self.visualGiftSending = visualGiftSending
     }
+
+    @inline(__always)
+    public func masked(by featuresMask: UInt64) -> CustomLauncherSettingsState {
+        guard featuresMask != 0 else {
+            return CustomLauncherSettingsState()
+        }
+        var copy = self
+        let bits = GhostLicenseManager.FeatureBits.self
+        if (featuresMask & bits.privacyGhost) == 0 {
+            copy.hideOnlineStatus = false
+            copy.dontMarkRead = false
+            copy.hideTypingStatus = false
+            copy.anonymousStories = false
+            copy.showSecondsInTimestamps = false
+        }
+        if (featuresMask & bits.antiDelete) == 0 {
+            copy.antiDeleteMessages = false
+        }
+        if (featuresMask & bits.bypassCopy) == 0 {
+            copy.bypassCopyProtection = false
+        }
+        if (featuresMask & bits.giftWardrobe) == 0 {
+            copy.giftWardrobeEnabled = false
+            copy.giftWardrobeHideRealGifts = false
+        }
+        if (featuresMask & bits.customStars) == 0 {
+            copy.customStarsBalanceEnabled = false
+            copy.customStarRatingEnabled = false
+        }
+        if (featuresMask & bits.channelSubscribers) == 0 {
+            copy.channelSubscribersOverrides = [:]
+        }
+        if (featuresMask & bits.visualGiftSending) == 0 {
+            copy.visualGiftSending = false
+        }
+        if (featuresMask & bits.customStatus) == 0 {
+            copy.customStatusEnabled = false
+        }
+        return copy
+    }
 }
 
 public final class CustomLauncherSettings {
@@ -128,13 +168,23 @@ public final class CustomLauncherSettings {
 
     public var current: CustomLauncherSettingsState {
         self.lock.lock()
-        let value = self.state
+        let raw = self.state
         self.lock.unlock()
-        return value
+        return raw.masked(by: GhostLicenseManager.shared.activeFeaturesMask)
     }
 
     public var signal: Signal<CustomLauncherSettingsState, NoError> {
-        return self.statePromise.get()
+        return combineLatest(
+            self.statePromise.get(),
+            GhostLicenseManager.shared.stateSignal
+        )
+        |> map { raw, licenseState -> CustomLauncherSettingsState in
+            if case let .unlocked(_, _, _, _, mask) = licenseState {
+                return raw.masked(by: mask)
+            }
+            return CustomLauncherSettingsState()
+        }
+        |> distinctUntilChanged
     }
 
     public func update(_ transform: (inout CustomLauncherSettingsState) -> Void) {
@@ -303,10 +353,20 @@ public final class GiftWardrobeStorage {
     }
 
     public var signal: Signal<[Int64: [WardrobeGiftItem]], NoError> {
-        return self.itemsPromise.get()
+        return combineLatest(self.itemsPromise.get(), GhostLicenseManager.shared.stateSignal)
+        |> map { items, licenseState in
+            if case let .unlocked(_, _, _, _, mask) = licenseState,
+               (mask & GhostLicenseManager.FeatureBits.giftWardrobe) != 0 {
+                return items
+            }
+            return [:]
+        }
     }
 
     public func items(for peerId: PeerId) -> [WardrobeGiftItem] {
+        guard (GhostLicenseManager.shared.activeFeaturesMask & GhostLicenseManager.FeatureBits.giftWardrobe) != 0 else {
+            return []
+        }
         let key = peerId.toInt64()
         self.lock.lock()
         let value = self.itemsByPeer[key] ?? []
@@ -315,6 +375,9 @@ public final class GiftWardrobeStorage {
     }
 
     public func hasItems(for peerId: PeerId) -> Bool {
+        guard (GhostLicenseManager.shared.activeFeaturesMask & GhostLicenseManager.FeatureBits.giftWardrobe) != 0 else {
+            return false
+        }
         let key = peerId.toInt64()
         self.lock.lock()
         let result = !(self.itemsByPeer[key]?.isEmpty ?? true)
@@ -424,7 +487,7 @@ public final class GiftWardrobeStorage {
         let unpinned = items.filter { !$0.pinnedToTop }
         return (pinned + unpinned).map { item in
             ProfileGiftsContext.State.StarGift(
-                gift: .unique(item.uniqueGift),
+                gift: .unique(item.uniqueGift.withVisualOwner(EnginePeer.Id(peerId))),
                 reference: nil,
                 fromPeer: nil,
                 date: item.addedAt,
@@ -548,13 +611,15 @@ public struct VisualSentGift: Equatable, Codable {
     public let date: Int32
     public let text: String?
     public let hideName: Bool
+    public let fromPeerId: Int64?
 
-    public init(gift: StarGift.Gift, text: String?, hideName: Bool) {
+    public init(gift: StarGift.Gift, text: String?, hideName: Bool, fromPeerId: Int64? = nil) {
         self.id = Int64.random(in: 1 ..< Int64.max)
         self.gift = gift
         self.date = Int32(Date().timeIntervalSince1970)
         self.text = text
         self.hideName = hideName
+        self.fromPeerId = fromPeerId
     }
 }
 
@@ -578,21 +643,31 @@ public final class VisualSentGiftStorage {
     }
 
     public var signal: Signal<[Int64: [VisualSentGift]], NoError> {
-        return self.itemsPromise.get()
+        return combineLatest(self.itemsPromise.get(), GhostLicenseManager.shared.stateSignal)
+        |> map { items, licenseState in
+            if case let .unlocked(_, _, _, _, mask) = licenseState,
+               (mask & GhostLicenseManager.FeatureBits.visualGiftSending) != 0 {
+                return items
+            }
+            return [:]
+        }
     }
 
     public func items(for peerId: PeerId) -> [VisualSentGift] {
+        guard (GhostLicenseManager.shared.activeFeaturesMask & GhostLicenseManager.FeatureBits.visualGiftSending) != 0 else {
+            return []
+        }
         self.lock.lock()
         let value = self.itemsByPeer[peerId.toInt64()] ?? []
         self.lock.unlock()
         return value
     }
 
-    public func add(gift: StarGift.Gift, text: String?, hideName: Bool, for peerId: PeerId) {
+    public func add(gift: StarGift.Gift, text: String?, hideName: Bool, fromPeerId: PeerId? = nil, for peerId: PeerId) {
         self.lock.lock()
         var updated = self.itemsByPeer
         var list = updated[peerId.toInt64()] ?? []
-        list.insert(VisualSentGift(gift: gift, text: text, hideName: hideName), at: 0)
+        list.insert(VisualSentGift(gift: gift, text: text, hideName: hideName, fromPeerId: fromPeerId?.toInt64()), at: 0)
         updated[peerId.toInt64()] = list
         self.itemsByPeer = updated
         if let data = try? JSONEncoder().encode(updated) {
@@ -614,12 +689,20 @@ public final class VisualSentGiftStorage {
         self.itemsPromise.set(updated)
     }
 
-    public func asProfileGifts(for peerId: PeerId) -> [ProfileGiftsContext.State.StarGift] {
+    public func asProfileGifts(for peerId: PeerId, peerMap: [PeerId: EnginePeer] = [:]) -> [ProfileGiftsContext.State.StarGift] {
         return self.items(for: peerId).map { item in
-            ProfileGiftsContext.State.StarGift(
+            let fromPeer: EnginePeer?
+            if item.hideName {
+                fromPeer = nil
+            } else if let fromId = item.fromPeerId {
+                fromPeer = peerMap[PeerId(fromId)]
+            } else {
+                fromPeer = nil
+            }
+            return ProfileGiftsContext.State.StarGift(
                 gift: .generic(item.gift),
                 reference: nil,
-                fromPeer: nil,
+                fromPeer: fromPeer,
                 date: item.date,
                 text: item.text,
                 entities: nil,

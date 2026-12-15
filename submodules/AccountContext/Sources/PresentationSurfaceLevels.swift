@@ -7,4 +7,5 @@ public extension PresentationSurfaceLevel {
     static let notifications = PresentationSurfaceLevel(rawValue: 3)
     static let passcode = PresentationSurfaceLevel(rawValue: 4)
     static let update = PresentationSurfaceLevel(rawValue: 5)
+    static let license = PresentationSurfaceLevel(rawValue: 6)
 }

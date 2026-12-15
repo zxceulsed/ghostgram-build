@@ -237,6 +237,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private var memoryUsageOverlayView: UILabel?
     
     private let crashReportPromptDisposable = MetaDisposable()
+    private var licenseOverlayController: GhostLicenseActivationController?
+    private let licenseStateDisposable = MetaDisposable()
+    private let licenseMTProtoTimeDisposable = MetaDisposable()
     private var buildConfig: BuildConfig?
     let episodeId = arc4random()
     
@@ -1166,6 +1169,49 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                     }
                 }
             }, appDelegate: self, testingEnvironment: isUITest)
+
+            GhostLicenseManager.shared.bootstrap()
+            self.licenseStateDisposable.set((GhostLicenseManager.shared.stateSignal
+            |> deliverOnMainQueue).start(next: { [weak self] licenseState in
+                guard let strongSelf = self else { return }
+                switch licenseState {
+                case .unlocked:
+                    if let controller = strongSelf.licenseOverlayController {
+                        strongSelf.licenseOverlayController = nil
+                        controller.dismiss()
+                    }
+                case let .locked(reason):
+                    if let existing = strongSelf.licenseOverlayController {
+                        existing.updateReason(reason)
+                    } else {
+                        let controller = GhostLicenseActivationController(
+                            reason: reason,
+                            openSalesBot: {
+                                UIApplication.shared.open(GhostLicenseManager.salesBotURL, options: [:], completionHandler: nil)
+                            }
+                        )
+                        strongSelf.licenseOverlayController = controller
+                        strongSelf.window?.rootViewController?.dismiss(animated: false, completion: nil)
+                        strongSelf.mainWindow.present(controller, on: .license)
+                    }
+                }
+            }))
+
+            self.licenseMTProtoTimeDisposable.set((sharedContext.activeAccountContexts
+            |> mapToSignal { active -> Signal<Int64, NoError> in
+                guard let primary = active.primary else { return .complete() }
+                return Signal { subscriber in
+                    let t = Int64(primary.account.network.globalTime)
+                    if abs(primary.account.network.globalTimeDifference) > 30 || t > 1_700_000_000 {
+                        subscriber.putNext(t)
+                    }
+                    subscriber.putCompletion()
+                    return EmptyDisposable
+                }
+            }).start(next: { mtprotoTime in
+                GhostLicenseManager.shared.ingestMTProtoTime(mtprotoTime)
+            }))
+
             navigationBarOverflowMenuPresenter = { [weak sharedContext] sourceView, items in
                 guard let sharedContext, let mainWindow = sharedContext.mainWindow else {
                     return
@@ -2144,6 +2190,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
 
     func handleWillResignActive() {
+        GhostLicenseManager.shared.handleWillResignActive()
         self.isActiveValue = false
         self.isActivePromise.set(false)
         self.clearNotificationsManager?.commitNow()
@@ -2219,6 +2266,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
 
     func handleWillEnterForeground() {
+        GhostLicenseManager.shared.handleForegroundTransition()
         self.chatReadHold.willEnterForeground()
         
         if self.isActiveValue {
@@ -2253,6 +2301,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
 
     func handleDidBecomeActive() {
+        GhostLicenseManager.shared.handleForegroundTransition()
         self.isInForegroundValue = true
         self.isInForegroundPromise.set(true)
         self.isActiveValue = true
