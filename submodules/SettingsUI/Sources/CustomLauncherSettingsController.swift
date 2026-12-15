@@ -202,14 +202,14 @@ private enum CustomLauncherSettingsEntry: ItemListNodeEntry {
                 arguments.openSalesBot()
             })
         case .wardrobeHeader:
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: "ГАРДЕРОБ ПОДАРКОВ", sectionId: self.section)
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "ВИЗУАЛЬНЫЕ ПОДАРКИ", sectionId: self.section)
         case let .wardrobeItem(enabled, count):
             let statusLabel = enabled ? "Вкл (\(count))" : (count > 0 ? "\(count)" : "Выкл")
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Примерочная подарков", label: statusLabel, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Визуальные подарки", label: statusLabel, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
                 arguments.openGiftWardrobe()
             })
         case .wardrobeFooter:
-            return ItemListTextItem(presentationData: presentationData, text: .plain("Визуальный подбор комбинаций подарков для вашего профиля: добавляйте по ссылке t.me/nft/... или прямо из чужих профилей."), sectionId: self.section)
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Визуальное добавление подарков в профиль: добавляйте по ссылке t.me/nft/... или прямо из чужих профилей."), sectionId: self.section)
         case .ghostHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "РЕЖИМ ПРИЗРАКА", sectionId: self.section)
         case let .hideOnline(value):

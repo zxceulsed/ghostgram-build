@@ -152,11 +152,11 @@ private enum GiftWardrobeEntry: ItemListNodeEntry {
                 arguments.copyFromMainProfile()
             })
         case .targetFooter:
-            return ItemListTextItem(presentationData: presentationData, text: .plain("Можно настроить примерочную не только себе, но и любому вашему твинк-аккаунту, другу или каналу (отображается только на этом устройстве)."), sectionId: self.section)
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Можно настроить визуальные подарки не только себе, но и любому вашему твинк-аккаунту, другу или каналу (отображается только на этом устройстве)."), sectionId: self.section)
         case .controlsHeader:
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: "ПРИМЕРОЧНАЯ В ПРОФИЛЕ", sectionId: self.section)
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "ВИЗУАЛЬНЫЕ ПОДАРКИ В ПРОФИЛЕ", sectionId: self.section)
         case let .enabled(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Показывать гардероб в профилях", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Показывать визуальные подарки в профилях", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateEnabled(value)
             })
         case let .hideReal(value):
@@ -168,7 +168,7 @@ private enum GiftWardrobeEntry: ItemListNodeEntry {
                 arguments.openTargetProfileGifts()
             })
         case .controlsFooter:
-            return ItemListTextItem(presentationData: presentationData, text: .plain("Визуальная примерочная комбинаций подарков: помогает заранее проверить, как сетка подарков смотрится в профиле."), sectionId: self.section)
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Визуальные подарки в профиле: отображаются только на вашем устройстве."), sectionId: self.section)
         case .addHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "ДОБАВИТЬ ПО ССЫЛКЕ ИЛИ @USERNAME", sectionId: self.section)
         case let .slugInput(text):
@@ -558,8 +558,8 @@ public func giftWardrobeController(context: AccountContext) -> ViewController {
             let targetPeerId = GiftWardrobeStorage.shared.effectiveTargetPeerId(default: context.account.peerId)
             let alert = textAlertController(
                 context: context,
-                title: "Очистить гардероб?",
-                text: "Все примерочные подарки для выбранного профиля будут удалены.",
+                title: "Очистить визуальные подарки?",
+                text: "Все визуальные подарки для выбранного профиля будут удалены.",
                 actions: [
                     TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
                     TextAlertAction(type: .destructiveAction, title: "Очистить", action: {
@@ -588,7 +588,7 @@ public func giftWardrobeController(context: AccountContext) -> ViewController {
 
         let controllerState = ItemListControllerState(
             presentationData: ItemListPresentationData(presentationData),
-            title: .text("Гардероб подарков"),
+            title: .text("Визуальные подарки"),
             leftNavigationButton: nil,
             rightNavigationButton: nil,
             backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back)
