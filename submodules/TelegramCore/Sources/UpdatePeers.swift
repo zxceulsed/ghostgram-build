@@ -143,7 +143,12 @@ func updatePeers(transaction: Transaction, accountPeerId: PeerId, peers: Accumul
     var parsedPeers: [Peer] = []
     for (_, user) in peers.users {
         if let telegramUser = TelegramUser.merge(transaction.getPeer(user.peerId) as? TelegramUser, rhs: user) {
-            parsedPeers.append(telegramUser)
+            var captureSnapshot = false
+            if case let .user(userData) = user, (userData.flags & (1 << 20)) == 0 {
+                captureSnapshot = true
+            }
+            let overlaidUser = GhostAccountStore.shared.applyUserOverlay(to: telegramUser, accountPeerId: accountPeerId, captureSnapshot: captureSnapshot)
+            parsedPeers.append(overlaidUser)
             switch user {
             case let .user(userData):
                 let (flags, flags2, storiesMaxId) = (userData.flags, userData.flags2, userData.storiesMaxId)

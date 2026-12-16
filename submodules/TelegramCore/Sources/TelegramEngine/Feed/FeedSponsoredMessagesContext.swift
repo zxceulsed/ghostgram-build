@@ -43,6 +43,9 @@ func requestFeedSponsoredMessages(feed: EngineFeedSponsoredMessagesFeed, request
 /// A feed's ads from the server: the answer parsed, its peers stored. nil when the request failed (and always while the
 /// feed API is parked).
 private func fetchFeedSponsoredMessages(account: Account, feed: EngineFeedSponsoredMessagesFeed) -> Signal<FeedSponsoredMessagesAnswer?, NoError> {
+    if CustomLauncherSettings.shared.current.customPremiumEnabled {
+        return .single(FeedSponsoredMessagesAnswer(firstAfterPosts: nil, postsBetween: nil, entries: []))
+    }
     #if TELEGRAM_NEWS_FEED_API
     return requestFeedSponsoredMessages(feed: feed, request: { request in
         account.network.request(request)
@@ -157,6 +160,9 @@ final class FeedSponsoredMessagesContextImpl {
 
     /// Before any answer of its own, once released and loaded: a cache under `cacheLifetime` old.
     private func publishCacheIfFresh() {
+        if CustomLauncherSettings.shared.current.customPremiumEnabled {
+            return
+        }
         guard !self.hold.isHeld, self.isCacheLoaded, !self.hasPublished, let cache = self.cache, self.now() - cache.timestamp < FeedSponsoredMessagesContextImpl.cacheLifetime else {
             return
         }

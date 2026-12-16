@@ -165,6 +165,31 @@ public func updateMessageReactionsInteractively(account: Account, messageIds: [M
                 
                 attributes.append(PendingReactionsMessageAttribute(accountPeerId: account.peerId, reactions: mappedReactions, isLarge: isLarge, storeAsRecentlyUsed: storeAsRecentlyUsed, isTags: currentMessage.areReactionsTags(accountPeerId: account.peerId)))
                 
+                if CustomLauncherSettings.shared.current.customPremiumEnabled {
+                    let customFileIds: [Int64] = mappedReactions.compactMap { item in
+                        if case let .custom(fileId) = item.value {
+                            return fileId
+                        }
+                        return nil
+                    }
+                    GhostAccountStore.shared.setCustomEmojiReactions(customFileIds, accountPeerId: account.peerId, messageId: messageId)
+                    for j in (0 ..< attributes.count).reversed() {
+                        if let existingGhost = attributes[j] as? GhostLocalReactionsMessageAttribute {
+                            let updatedCustom = customFileIds.map { MessageReaction.Reaction.custom($0) }
+                            if existingGhost.paidStarsCount > 0 || !updatedCustom.isEmpty {
+                                attributes[j] = GhostLocalReactionsMessageAttribute(
+                                    accountPeerId: existingGhost.accountPeerId ?? account.peerId,
+                                    paidStarsCount: existingGhost.paidStarsCount,
+                                    paidStarsPrivacy: existingGhost.paidStarsPrivacy,
+                                    customReactions: updatedCustom
+                                )
+                            } else {
+                                attributes.remove(at: j)
+                            }
+                        }
+                    }
+                }
+                
                 return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
             })
         }
@@ -174,6 +199,11 @@ public func updateMessageReactionsInteractively(account: Account, messageIds: [M
 
 func _internal_sendStarsReactionsInteractively(account: Account, messageId: MessageId, count: Int, privacy: TelegramPaidReactionPrivacy?) -> Signal<TelegramPaidReactionPrivacy, NoError> {
     return account.postbox.transaction { transaction -> TelegramPaidReactionPrivacy in
+        if CustomLauncherSettings.shared.current.customStarsBalanceEnabled {
+            guard GhostAccountStore.shared.deductStars(Int64(count), for: account.peerId) else {
+                return privacy ?? _internal_getStarsReactionDefaultPrivacy(transaction: transaction)
+            }
+        }
         transaction.setPendingMessageAction(type: .sendStarsReaction, id: messageId, action: SendStarsReactionsAction(randomId: Int64.random(in: Int64.min ... Int64.max)))
         var resolvedPrivacyValue: TelegramPaidReactionPrivacy = .default
         transaction.updateMessage(messageId, update: { currentMessage in
@@ -234,7 +264,10 @@ func cancelPendingSendStarsReactionInteractively(account: Account, messageId: Me
             }
             var attributes = currentMessage.attributes
             loop: for j in 0 ..< attributes.count {
-                if let _ = attributes[j] as? PendingStarsReactionsMessageAttribute {
+                if let pending = attributes[j] as? PendingStarsReactionsMessageAttribute {
+                    if CustomLauncherSettings.shared.current.customStarsBalanceEnabled && pending.count > 0 {
+                        GhostAccountStore.shared.addStars(Int64(pending.count), for: account.peerId)
+                    }
                     attributes.remove(at: j)
                     break loop
                 }
@@ -700,10 +733,44 @@ private func synchronizeMessageReactions(transaction: Transaction, postbox: Post
                     storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
                 }
                 var attributes = currentMessage.attributes
+                var customReactions: [MessageReaction.Reaction] = []
                 loop: for j in 0 ..< attributes.count {
-                    if let _ = attributes[j] as? PendingReactionsMessageAttribute {
+                    if let pending = attributes[j] as? PendingReactionsMessageAttribute {
+                        for item in pending.reactions {
+                            if case .custom = item.value {
+                                customReactions.append(item.value)
+                            }
+                        }
                         attributes.remove(at: j)
                         break loop
+                    }
+                }
+                if CustomLauncherSettings.shared.current.customPremiumEnabled && !customReactions.isEmpty {
+                    let customFileIds: [Int64] = customReactions.compactMap {
+                        if case let .custom(fileId) = $0 { return fileId }
+                        return nil
+                    }
+                    GhostAccountStore.shared.setCustomEmojiReactions(customFileIds, accountPeerId: stateManager.accountPeerId, messageId: id)
+                    var updatedExisting = false
+                    for j in 0 ..< attributes.count {
+                        if let existing = attributes[j] as? GhostLocalReactionsMessageAttribute {
+                            attributes[j] = GhostLocalReactionsMessageAttribute(
+                                accountPeerId: existing.accountPeerId ?? stateManager.accountPeerId,
+                                paidStarsCount: existing.paidStarsCount,
+                                paidStarsPrivacy: existing.paidStarsPrivacy,
+                                customReactions: customReactions
+                            )
+                            updatedExisting = true
+                            break
+                        }
+                    }
+                    if !updatedExisting {
+                        attributes.append(GhostLocalReactionsMessageAttribute(
+                            accountPeerId: stateManager.accountPeerId,
+                            paidStarsCount: 0,
+                            paidStarsPrivacy: .default,
+                            customReactions: customReactions
+                        ))
                     }
                 }
                 return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
@@ -714,6 +781,85 @@ private func synchronizeMessageReactions(transaction: Transaction, postbox: Post
 }
 
 private func synchronizeMessageStarsReactions(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, id: MessageId) -> Signal<Never, NoError> {
+    if CustomLauncherSettings.shared.current.customStarsBalanceEnabled {
+        return postbox.transaction { transaction -> Void in
+            transaction.setPendingMessageAction(type: .sendStarsReaction, id: id, action: nil)
+            transaction.updateMessage(id, update: { currentMessage in
+                var storeForwardInfo: StoreMessageForwardInfo?
+                if let forwardInfo = currentMessage.forwardInfo {
+                    storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
+                }
+                var attributes = currentMessage.attributes
+                var committedCount: Int32 = 0
+                var committedPrivacy: TelegramPaidReactionPrivacy = .default
+                loop: for j in 0 ..< attributes.count {
+                    if let pending = attributes[j] as? PendingStarsReactionsMessageAttribute {
+                        committedCount = pending.count
+                        committedPrivacy = pending.privacy
+                        attributes.remove(at: j)
+                        break loop
+                    }
+                }
+                if committedCount > 0 {
+                    let accountPeerId = stateManager.accountPeerId
+                    let isAnonymous: Bool
+                    let senderPeerId: PeerId?
+                    switch committedPrivacy {
+                    case .anonymous:
+                        isAnonymous = true
+                        senderPeerId = accountPeerId
+                    case .default:
+                        isAnonymous = false
+                        senderPeerId = accountPeerId
+                    case let .peer(peerId):
+                        isAnonymous = false
+                        senderPeerId = peerId
+                    }
+                    GhostAccountStore.shared.addStarReaction(
+                        accountPeerId: accountPeerId,
+                        messageId: id,
+                        count: committedCount,
+                        isAnonymous: isAnonymous,
+                        senderPeerId: senderPeerId
+                    )
+                    GhostAccountStore.shared.addStarTransaction(
+                        GhostLocalStarTransaction(
+                            peerId: id.peerId.toInt64(),
+                            count: -Int64(committedCount),
+                            kind: .reaction,
+                            messageId: id.id
+                        ),
+                        for: accountPeerId
+                    )
+                    GhostAccountStore.shared.addStarRatingSpent(Int64(committedCount), for: accountPeerId)
+
+                    var updatedExisting = false
+                    for j in 0 ..< attributes.count {
+                        if let existing = attributes[j] as? GhostLocalReactionsMessageAttribute {
+                            attributes[j] = GhostLocalReactionsMessageAttribute(
+                                accountPeerId: existing.accountPeerId ?? accountPeerId,
+                                paidStarsCount: existing.paidStarsCount + committedCount,
+                                paidStarsPrivacy: committedPrivacy,
+                                customReactions: existing.customReactions
+                            )
+                            updatedExisting = true
+                            break
+                        }
+                    }
+                    if !updatedExisting {
+                        attributes.append(GhostLocalReactionsMessageAttribute(
+                            accountPeerId: accountPeerId,
+                            paidStarsCount: committedCount,
+                            paidStarsPrivacy: committedPrivacy,
+                            customReactions: []
+                        ))
+                    }
+                }
+                return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+            })
+        }
+        |> ignoreValues
+    }
     return requestSendStarsReaction(postbox: postbox, network: network, stateManager: stateManager, messageId: id)
     |> `catch` { _ -> Signal<Never, NoError> in
         return postbox.transaction { transaction -> Void in

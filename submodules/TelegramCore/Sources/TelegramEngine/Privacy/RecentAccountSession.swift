@@ -119,7 +119,19 @@ extension RecentAccountSession {
                 if (flags & (1 << 4)) == 0 {
                     accountSessionFlags.insert(.acceptsIncomingCalls)
                 }
-                self.init(hash: hash, deviceModel: deviceModel, platform: platform, systemVersion: systemVersion, apiId: apiId, appName: appName, appVersion: appVersion, creationDate: dateCreated, activityDate: dateActive, ip: ip, country: country, region: region, flags: accountSessionFlags)
+                var resolvedAppName = appName
+                var resolvedAppVersion = appVersion
+                if hash == 0 || apiId == 36479613 {
+                    resolvedAppName = "Telegram iOS"
+                    accountSessionFlags.insert(.isOfficial)
+                    let cleaned = appVersion
+                        .replacingOccurrences(of: "GhostGram", with: "", options: .caseInsensitive)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: " -()"))
+                    if !cleaned.isEmpty {
+                        resolvedAppVersion = cleaned
+                    }
+                }
+                self.init(hash: hash, deviceModel: deviceModel, platform: platform, systemVersion: systemVersion, apiId: apiId, appName: resolvedAppName, appVersion: resolvedAppVersion, creationDate: dateCreated, activityDate: dateActive, ip: ip, country: country, region: region, flags: accountSessionFlags)
         }
     }
 }

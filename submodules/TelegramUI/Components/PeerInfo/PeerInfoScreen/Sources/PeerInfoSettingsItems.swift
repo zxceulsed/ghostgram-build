@@ -525,6 +525,8 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
             displayPersonalChannel = true
         } else if let personalChannels = state.personalChannels, !personalChannels.isEmpty {
             displayPersonalChannel = true
+        } else if (GhostLicenseManager.shared.activeFeaturesMask & GhostLicenseManager.FeatureBits.channelSubscribers) != 0 {
+            displayPersonalChannel = true
         }
         if displayPersonalChannel {
             var personalChannelTitle: String?

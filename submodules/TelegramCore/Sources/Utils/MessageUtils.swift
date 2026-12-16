@@ -737,6 +737,14 @@ public extension Message {
                 }
             }
         }
+        for attribute in self.attributes {
+            if let attribute = attribute as? GhostLocalReactionsMessageAttribute {
+                let settings = CustomLauncherSettings.shared.current
+                if (settings.customStarsBalanceEnabled && attribute.paidStarsCount > 0) || (settings.customPremiumEnabled && !attribute.customReactions.isEmpty) {
+                    return true
+                }
+            }
+        }
         return false
     }
     

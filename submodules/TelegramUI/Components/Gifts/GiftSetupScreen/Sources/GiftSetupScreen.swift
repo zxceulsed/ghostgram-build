@@ -511,20 +511,23 @@ private final class GiftSetupScreenComponent: Component {
                     finalPrice += upgradeStars
                 }
                 if CustomLauncherSettings.shared.current.customStarsBalanceEnabled {
-                    let currentBalance = CustomLauncherSettings.shared.current.customStarsBalance
+                    let currentBalance = GhostAccountStore.shared.starsBalance(for: context.account.peerId)
                     if currentBalance < finalPrice {
                         let alertController = textAlertController(
                             context: context,
                             title: nil,
-                            text: "Недостаточно визуальных звёзд. Нужно: \(finalPrice), на балансе: \(currentBalance).",
+                            text: "\(visualPresentationData.strings.Stars_Purchase_Balance) \(currentBalance) / \(finalPrice)",
                             actions: [TextAlertAction(type: .defaultAction, title: visualPresentationData.strings.Common_OK, action: {})]
                         )
                         environment.controller()?.present(alertController, in: .window(.root))
                         return
                     }
-                    CustomLauncherSettings.shared.update { settings in
-                        settings.customStarsBalance = max(0, settings.customStarsBalance - finalPrice)
-                    }
+                    let _ = GhostAccountStore.shared.deductStars(finalPrice, for: context.account.peerId)
+                    GhostAccountStore.shared.addStarTransaction(
+                        GhostLocalStarTransaction(peerId: peerId.toInt64(), count: -finalPrice, kind: .starGift),
+                        for: context.account.peerId
+                    )
+                    GhostAccountStore.shared.addStarRatingSpent(finalPrice, for: context.account.peerId)
                 }
                 
                 let visualText = textInputText.string.isEmpty ? nil : textInputText.string

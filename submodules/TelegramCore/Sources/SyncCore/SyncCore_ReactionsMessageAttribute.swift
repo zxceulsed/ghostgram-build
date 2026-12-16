@@ -604,3 +604,47 @@ public final class PendingStarsReactionsMessageAttribute: MessageAttribute {
         encoder.encode(self.privacy, forKey: "priv")
     }
 }
+
+public final class GhostLocalReactionsMessageAttribute: MessageAttribute {
+    public let accountPeerId: PeerId?
+    public let paidStarsCount: Int32
+    public let paidStarsPrivacy: TelegramPaidReactionPrivacy
+    public let customReactions: [MessageReaction.Reaction]
+
+    public var associatedPeerIds: [PeerId] {
+        var peerIds: [PeerId] = []
+        if let accountPeerId = self.accountPeerId {
+            peerIds.append(accountPeerId)
+        }
+        return peerIds
+    }
+
+    public init(accountPeerId: PeerId?, paidStarsCount: Int32, paidStarsPrivacy: TelegramPaidReactionPrivacy, customReactions: [MessageReaction.Reaction]) {
+        self.accountPeerId = accountPeerId
+        self.paidStarsCount = paidStarsCount
+        self.paidStarsPrivacy = paidStarsPrivacy
+        self.customReactions = customReactions
+    }
+
+    required public init(decoder: PostboxDecoder) {
+        self.accountPeerId = decoder.decodeOptionalInt64ForKey("ap").flatMap(PeerId.init)
+        self.paidStarsCount = decoder.decodeInt32ForKey("psc", orElse: 0)
+        if let privacy = decoder.decode(TelegramPaidReactionPrivacy.self, forKey: "psp") {
+            self.paidStarsPrivacy = privacy
+        } else {
+            self.paidStarsPrivacy = .default
+        }
+        self.customReactions = decoder.decodeObjectArrayForKey("cr")
+    }
+
+    public func encode(_ encoder: PostboxEncoder) {
+        if let accountPeerId = self.accountPeerId {
+            encoder.encodeInt64(accountPeerId.toInt64(), forKey: "ap")
+        } else {
+            encoder.encodeNil(forKey: "ap")
+        }
+        encoder.encodeInt32(self.paidStarsCount, forKey: "psc")
+        encoder.encode(self.paidStarsPrivacy, forKey: "psp")
+        encoder.encodeObjectArray(self.customReactions, forKey: "cr")
+    }
+}

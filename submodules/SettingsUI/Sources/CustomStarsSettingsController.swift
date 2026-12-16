@@ -111,7 +111,7 @@ private enum CustomStarsSettingsEntry: ItemListNodeEntry {
                 action: {}
             )
         case .balanceFooter:
-            return ItemListTextItem(presentationData: presentationData, text: .plain("Отображается в Настройках («Мои звёзды») и на экране баланса звёзд. Работает локально только для отображения (покупать за фейковые звёзды нельзя)."), sectionId: self.section)
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Отображается в Настройках («Мои звёзды») и на экране баланса. Звёзды расходуются на звёздные реакции, дарение звёзд и подарки, повышая рейтинг профиля."), sectionId: self.section)
         case .ratingHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "ЗВЁЗДЫ И УРОВЕНЬ В ПРОФИЛЕ", sectionId: self.section)
         case let .ratingEnabled(value):
@@ -184,7 +184,8 @@ private func customStarsSettingsEntries(
 
 public func customStarsSettingsController(context: AccountContext) -> ViewController {
     let initial = CustomLauncherSettings.shared.current
-    let balanceInput = Atomic<String>(value: "\(initial.customStarsBalance)")
+    let accountBalance = GhostAccountStore.shared.starsBalance(for: context.account.peerId)
+    let balanceInput = Atomic<String>(value: "\(accountBalance)")
     let levelInput = Atomic<String>(value: "\(initial.customStarRatingLevel)")
     let starsInput = Atomic<String>(value: "\(initial.customStarRatingStars)")
     let inputRefresh = ValuePromise<Int>(0, ignoreRepeated: false)
@@ -203,7 +204,7 @@ public func customStarsSettingsController(context: AccountContext) -> ViewContro
             let _ = balanceInput.swap(value)
             let digits = value.filter { $0.isNumber }
             if let parsed = Int64(digits) {
-                CustomLauncherSettings.shared.update { $0.customStarsBalance = max(0, parsed) }
+                GhostAccountStore.shared.setStarsBalance(max(0, parsed), for: context.account.peerId)
             }
             triggerRefresh()
         },

@@ -244,6 +244,15 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
         var bubbleUpEmojiOrStickersets: [ItemCollectionId] = []
         
         transaction.updateMessage(message.id, update: { currentMessage in
+            let pendingCustomEmojiEntities: [GhostSavedCustomEmojiEntity] = currentMessage.attributes.compactMap { $0 as? TextEntitiesMessageAttribute }.flatMap { attr in
+                attr.entities.compactMap { entity -> GhostSavedCustomEmojiEntity? in
+                    if case let .CustomEmoji(_, fileId) = entity.type {
+                        return GhostSavedCustomEmojiEntity(lowerBound: entity.range.lowerBound, upperBound: entity.range.upperBound, fileId: fileId)
+                    }
+                    return nil
+                }
+            }
+            
             let media: [Media]
             var attributes: [MessageAttribute]
             let text: String
@@ -345,6 +354,25 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
                 updatedId = MessageId(peerId: currentMessage.id.peerId, namespace: namespace, id: messageId)
             } else {
                 updatedId = currentMessage.id
+            }
+            
+            if CustomLauncherSettings.shared.current.customPremiumEnabled && !pendingCustomEmojiEntities.isEmpty {
+                GhostAccountStore.shared.saveCustomEmojiEntities(pendingCustomEmojiEntities, accountPeerId: accountPeerId, messageId: updatedId)
+                var mergedEntities = attributes.compactMap { $0 as? TextEntitiesMessageAttribute }.first?.entities ?? []
+                for saved in pendingCustomEmojiEntities {
+                    let range = saved.lowerBound ..< saved.upperBound
+                    let alreadyPresent = mergedEntities.contains { entity in
+                        if case let .CustomEmoji(_, fileId) = entity.type {
+                            return entity.range == range && fileId == saved.fileId
+                        }
+                        return false
+                    }
+                    if !alreadyPresent {
+                        mergedEntities.append(MessageTextEntity(range: range, type: .CustomEmoji(stickerPack: nil, fileId: saved.fileId)))
+                    }
+                }
+                attributes = attributes.filter { !($0 is TextEntitiesMessageAttribute) }
+                attributes.append(TextEntitiesMessageAttribute(entities: mergedEntities))
             }
             
             for attribute in currentMessage.attributes {

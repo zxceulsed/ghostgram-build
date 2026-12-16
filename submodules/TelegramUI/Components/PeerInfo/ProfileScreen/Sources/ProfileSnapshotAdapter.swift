@@ -68,7 +68,7 @@ extension ProfileSnapshot {
         }
 
         var level: Int?
-        if let customRating = CustomLauncherSettings.shared.customStarRating(for: peer.id, accountPeerId: context.account.peerId) {
+        if let customRating = CustomLauncherSettings.shared.customStarRating(for: peer.id, accountPeerId: context.account.peerId, serverRating: (data.cachedData as? CachedUserData)?.starRating) {
             level = Int(customRating.level)
         } else if let starRating = cachedUserData?.starRating {
             level = Int(starRating.level)

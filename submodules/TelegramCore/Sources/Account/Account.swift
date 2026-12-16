@@ -1436,6 +1436,21 @@ public class Account {
         self.pendingUpdateMessageManager = PendingUpdateMessageManager(postbox: postbox, network: network, stateManager: self.stateManager, messageMediaPreuploadManager: self.messageMediaPreuploadManager, mediaReferenceRevalidationContext: self.mediaReferenceRevalidationContext)
         self.pendingPeerMediaUploadManager = PendingPeerMediaUploadManager(postbox: postbox, network: network, stateManager: self.stateManager, accountPeerId: self.peerId)
         
+        self.managedOperationsDisposable.add((combineLatest(
+            CustomLauncherSettings.shared.signal |> map(\.customPremiumEnabled) |> distinctUntilChanged,
+            GhostAccountStore.shared.premiumOverlaySignal(for: peerId)
+        )
+        |> mapToSignal { _, _ -> Signal<Void, NoError> in
+            return postbox.transaction { transaction -> Void in
+                if let user = transaction.getPeer(peerId) as? TelegramUser {
+                    let overlaid = GhostAccountStore.shared.applyUserOverlay(to: user, accountPeerId: peerId, captureSnapshot: false)
+                    if overlaid != user {
+                        updatePeersCustom(transaction: transaction, peers: [overlaid], update: { _, updated in updated })
+                    }
+                }
+            }
+        }).start())
+        
         self.network.loggedOut = { [weak self] in
             Logger.shared.log("Account", "network logged out")
             if let strongSelf = self {

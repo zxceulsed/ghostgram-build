@@ -16,12 +16,35 @@ private final class AccountEmojiStatusRequestDependencyTag: NetworkRequestDepend
 private func _internal_setAccountEmojiStatus(account: Account, apiEmojiStatus: Api.EmojiStatus, emojiStatus: PeerEmojiStatus?, files: [TelegramMediaFile], recentFile: TelegramMediaFile?) -> Signal<Never, SetEmojiStatusError> {
     let peerId = account.peerId
     let postbox = account.postbox
+    let applyLocally: () -> Signal<Never, SetEmojiStatusError> = {
+        return postbox.transaction { transaction -> Void in
+            for file in files {
+                transaction.storeMediaIfNotPresent(media: file)
+            }
+            if let recentFile, let entry = CodableEntry(RecentMediaItem(recentFile)) {
+                let itemEntry = OrderedItemListEntry(id: RecentMediaItemId(recentFile.fileId).rawValue, contents: entry)
+                transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStatusEmoji, item: itemEntry, removeTailIfCountExceeds: 32)
+            }
+            GhostAccountStore.shared.updatePremiumOverlay(for: peerId) { overlay in
+                overlay.hasEmojiStatusOverride = true
+                overlay.emojiStatus = emojiStatus
+            }
+            if let peer = transaction.getPeer(peerId) as? TelegramUser {
+                updatePeersCustom(transaction: transaction, peers: [peer.withUpdatedEmojiStatus(emojiStatus)], update: { _, updated in updated })
+            }
+        }
+        |> castError(SetEmojiStatusError.self)
+        |> ignoreValues
+    }
     return account.network.request(Api.functions.account.updateEmojiStatus(emojiStatus: apiEmojiStatus), tag: AccountEmojiStatusRequestDependencyTag())
     |> mapError { _ in SetEmojiStatusError.generic }
     |> then(.fail(.generic))
     |> take(1)
     |> mapToSignal { result -> Signal<Never, SetEmojiStatusError> in
         guard case .boolTrue = result else {
+            if CustomLauncherSettings.shared.current.customPremiumEnabled {
+                return applyLocally()
+            }
             return .fail(.generic)
         }
         return postbox.transaction { transaction -> Void in
@@ -38,6 +61,12 @@ private func _internal_setAccountEmojiStatus(account: Account, apiEmojiStatus: A
         }
         |> castError(SetEmojiStatusError.self)
         |> ignoreValues
+    }
+    |> `catch` { error -> Signal<Never, SetEmojiStatusError> in
+        if CustomLauncherSettings.shared.current.customPremiumEnabled {
+            return applyLocally()
+        }
+        return .fail(error)
     }
 }
 

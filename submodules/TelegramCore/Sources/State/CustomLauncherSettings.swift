@@ -21,6 +21,7 @@ public struct CustomLauncherSettingsState: Equatable {
     public var customStarRatingLevel: Int32
     public var customStarRatingStars: Int64
     public var visualGiftSending: Bool
+    public var customPremiumEnabled: Bool
 
     public init(
         hideOnlineStatus: Bool = false,
@@ -40,7 +41,8 @@ public struct CustomLauncherSettingsState: Equatable {
         customStarRatingEnabled: Bool = false,
         customStarRatingLevel: Int32 = 10,
         customStarRatingStars: Int64 = 10500,
-        visualGiftSending: Bool = false
+        visualGiftSending: Bool = false,
+        customPremiumEnabled: Bool = false
     ) {
         self.hideOnlineStatus = hideOnlineStatus
         self.dontMarkRead = dontMarkRead
@@ -60,6 +62,7 @@ public struct CustomLauncherSettingsState: Equatable {
         self.customStarRatingLevel = customStarRatingLevel
         self.customStarRatingStars = customStarRatingStars
         self.visualGiftSending = visualGiftSending
+        self.customPremiumEnabled = customPremiumEnabled
     }
 
     @inline(__always)
@@ -98,6 +101,7 @@ public struct CustomLauncherSettingsState: Equatable {
         }
         if (featuresMask & bits.customStatus) == 0 {
             copy.customStatusEnabled = false
+            copy.customPremiumEnabled = false
         }
         return copy
     }
@@ -125,6 +129,7 @@ public final class CustomLauncherSettings {
         static let customStarRatingLevel = "customLauncher.customStarRatingLevel"
         static let customStarRatingStars = "customLauncher.customStarRatingStars"
         static let visualGiftSending = "customLauncher.visualGiftSending"
+        static let customPremiumEnabled = "customLauncher.customPremiumEnabled"
     }
 
     private let lock = NSLock()
@@ -160,7 +165,8 @@ public final class CustomLauncherSettings {
             customStarRatingEnabled: defaults.bool(forKey: Keys.customStarRatingEnabled),
             customStarRatingLevel: savedRatingLevel,
             customStarRatingStars: savedRatingStars,
-            visualGiftSending: defaults.bool(forKey: Keys.visualGiftSending)
+            visualGiftSending: defaults.bool(forKey: Keys.visualGiftSending),
+            customPremiumEnabled: defaults.bool(forKey: Keys.customPremiumEnabled)
         )
         self.state = initialState
         self.statePromise = ValuePromise(initialState, ignoreRepeated: true)
@@ -215,6 +221,7 @@ public final class CustomLauncherSettings {
             defaults.set(Int(updated.customStarRatingLevel), forKey: Keys.customStarRatingLevel)
             defaults.set(updated.customStarRatingStars, forKey: Keys.customStarRatingStars)
             defaults.set(updated.visualGiftSending, forKey: Keys.visualGiftSending)
+            defaults.set(updated.customPremiumEnabled, forKey: Keys.customPremiumEnabled)
         }
         self.lock.unlock()
 
@@ -223,24 +230,49 @@ public final class CustomLauncherSettings {
         }
     }
 
-    public func customStarRating(for peerId: PeerId, accountPeerId: PeerId) -> TelegramStarRating? {
+    public static func starRatingThreshold(forLevel level: Int32) -> Int64 {
+        let thresholds: [Int64] = [0, 50, 150, 350, 700, 1200, 2000, 3500, 5500, 8000, 11000]
+        if level <= 0 {
+            return 0
+        }
+        let idx = Int(level)
+        if idx < thresholds.count {
+            return thresholds[idx]
+        }
+        let extraLevels = Int64(idx - (thresholds.count - 1))
+        return thresholds[thresholds.count - 1] + extraLevels * 4000
+    }
+
+    public static func starRating(fromTotalStars totalStars: Int64) -> TelegramStarRating {
+        let clamped = max(0, totalStars)
+        var level: Int32 = 0
+        while starRatingThreshold(forLevel: level + 1) <= clamped {
+            level += 1
+        }
+        let currentLevelStars = starRatingThreshold(forLevel: level)
+        let nextLevelStars = starRatingThreshold(forLevel: level + 1)
+        return TelegramStarRating(level: level, currentLevelStars: currentLevelStars, stars: clamped, nextLevelStars: nextLevelStars)
+    }
+
+    public func customStarRating(for peerId: PeerId, accountPeerId: PeerId, serverRating: TelegramStarRating? = nil) -> TelegramStarRating? {
         guard peerId == accountPeerId else {
             return nil
         }
         let current = self.current
-        guard current.customStarRatingEnabled else {
-            return nil
+        let spent = GhostAccountStore.shared.starRatingSpent(for: accountPeerId)
+
+        if current.customStarRatingEnabled {
+            let level = current.customStarRatingLevel
+            if level < 0 {
+                return TelegramStarRating(level: level, currentLevelStars: -1, stars: current.customStarRatingStars < 0 ? current.customStarRatingStars : -100, nextLevelStars: 0)
+            }
+            let baseStars = max(Self.starRatingThreshold(forLevel: level), current.customStarRatingStars)
+            return Self.starRating(fromTotalStars: baseStars + spent)
+        } else if current.customStarsBalanceEnabled && spent > 0 {
+            let baseStars = max(0, serverRating?.stars ?? 0)
+            return Self.starRating(fromTotalStars: baseStars + spent)
         }
-        let level = current.customStarRatingLevel
-        let stars = current.customStarRatingStars
-        if level < 0 {
-            return TelegramStarRating(level: level, currentLevelStars: -1, stars: stars < 0 ? stars : -100, nextLevelStars: 0)
-        } else {
-            let currentLevelStars = max(0, Int64(level) * 1000)
-            let displayStars = max(currentLevelStars, stars)
-            let nextLevelStars = max(displayStars + 500, Int64(level + 1) * 1000)
-            return TelegramStarRating(level: level, currentLevelStars: currentLevelStars, stars: displayStars, nextLevelStars: nextLevelStars)
-        }
+        return nil
     }
 
     public static func normalizeUsername(_ rawInput: String) -> String? {

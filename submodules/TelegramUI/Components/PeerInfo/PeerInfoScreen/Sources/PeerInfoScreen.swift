@@ -4157,6 +4157,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 
                 let toastText: String
                 var mappedChannel: TelegramPersonalChannel?
+                let accountPeerId = self.context.account.peerId
                 if let channel {
                     mappedChannel = TelegramPersonalChannel(peerId: channel.peer.id, subscriberCount: channel.subscriberCount.flatMap(Int32.init(clamping:)), topMessageId: nil)
                     if initialData.channelId != nil {
@@ -4164,10 +4165,26 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                     } else {
                         toastText = self.presentationData.strings.Settings_PersonalChannelAddedToast
                     }
+                    let isAdmined = (self.state.personalChannels ?? []).contains(where: { $0.peer.id == channel.peer.id })
+                    if isAdmined {
+                        GhostAccountStore.shared.setPersonalChannel(nil, for: accountPeerId)
+                        let _ = self.context.engine.accountData.updatePersonalChannel(personalChannel: mappedChannel).startStandalone()
+                    } else {
+                        GhostAccountStore.shared.setPersonalChannel(
+                            GhostPersonalChannelOverride(
+                                channelPeerId: channel.peer.id.toInt64(),
+                                accessHash: nil,
+                                username: channel.peer.addressName,
+                                title: channel.peer.compactDisplayTitle
+                            ),
+                            for: accountPeerId
+                        )
+                    }
                 } else {
                     toastText = self.presentationData.strings.Settings_PersonalChannelRemovedToast
+                    GhostAccountStore.shared.setPersonalChannel(nil, for: accountPeerId)
+                    let _ = self.context.engine.accountData.updatePersonalChannel(personalChannel: nil).startStandalone()
                 }
-                let _ = self.context.engine.accountData.updatePersonalChannel(personalChannel: mappedChannel).startStandalone()
                 
                 self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .actionSucceeded(title: nil, text: toastText, cancel: nil, destructive: false), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
             }))

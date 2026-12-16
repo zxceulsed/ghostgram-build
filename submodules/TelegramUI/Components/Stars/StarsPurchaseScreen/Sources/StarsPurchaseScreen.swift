@@ -33,7 +33,7 @@ private struct StarsProduct: Equatable {
     }
     
     let option: Option
-    let storeProduct: InAppPurchaseManager.Product
+    let storeProduct: InAppPurchaseManager.Product?
     
     var count: Int64 {
         switch self.option {
@@ -54,11 +54,17 @@ private struct StarsProduct: Equatable {
     }
     
     var id: String {
-        return self.storeProduct.id
+        if let storeProduct = self.storeProduct {
+            return storeProduct.id
+        }
+        return "stars.local.\(self.count)"
     }
 
     var price: String {
-        return self.storeProduct.price
+        if let storeProduct = self.storeProduct {
+            return storeProduct.price
+        }
+        return "⭐️ \(self.count)"
     }
 }
 
@@ -350,7 +356,7 @@ private final class StarsPurchaseScreenContentComponent: CombinedComponent {
                     ))
                     
                     let backgroundComponent: AnyComponent<Empty>?
-                    if product.storeProduct.id == context.component.selectedProductId {
+                    if product.id == context.component.selectedProductId {
                         backgroundComponent = AnyComponent(
                             ItemShimmeringLoadingComponent(
                                 color: environment.theme.list.itemAccentColor,
@@ -631,6 +637,19 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
                             products.append(StarsProduct(option: .gift(option), storeProduct: product))
                         }
                     }
+                    if products.isEmpty && CustomLauncherSettings.shared.current.customStarsBalanceEnabled {
+                        if !options.isEmpty {
+                            for option in options {
+                                products.append(StarsProduct(option: .gift(option), storeProduct: nil))
+                            }
+                        } else {
+                            let fallbackCounts: [Int64] = [15, 25, 50, 100, 150, 250, 350, 500, 1000, 2500, 5000, 10000]
+                            for count in fallbackCounts {
+                                let opt = StarsGiftOption(count: count, storeProductId: nil, currency: "XTR", amount: count, isExtended: count > 500)
+                                products.append(StarsProduct(option: .gift(opt), storeProduct: nil))
+                            }
+                        }
+                    }
                     return products
                 }
             default:
@@ -683,7 +702,79 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
         }
         
         func buy(product: StarsProduct) {
-            guard let inAppPurchaseManager = self.context.inAppPurchaseManager, self.progressProduct == nil else {
+            guard self.progressProduct == nil else {
+                return
+            }
+
+            if case let .gift(peerId) = self.purpose, CustomLauncherSettings.shared.current.customStarsBalanceEnabled {
+                let accountPeerId = self.context.account.peerId
+                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                let balance = GhostAccountStore.shared.starsBalance(for: accountPeerId)
+                guard balance >= product.count else {
+                    let alertController = textAlertController(
+                        context: self.context,
+                        title: nil,
+                        text: "\(presentationData.strings.Stars_Purchase_Balance) \(balance) / \(product.count)",
+                        actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+                    )
+                    self.present(alertController)
+                    return
+                }
+                guard GhostAccountStore.shared.deductStars(product.count, for: accountPeerId) else {
+                    return
+                }
+
+                self.progressProduct = product
+                self.updateInProgress(true)
+                self.updated(transition: .easeInOut(duration: 0.2))
+
+                let count = product.count
+                GhostAccountStore.shared.addStarTransaction(
+                    GhostLocalStarTransaction(peerId: peerId.toInt64(), count: -count, kind: .gift),
+                    for: accountPeerId
+                )
+                GhostAccountStore.shared.addStarRatingSpent(count, for: accountPeerId)
+
+                let timestamp = Int32(Date().timeIntervalSince1970)
+                let localMessage = StoreMessage(
+                    peerId: peerId,
+                    namespace: Namespaces.Message.Local,
+                    timestamp: timestamp,
+                    flags: [],
+                    tags: [],
+                    globalTags: [],
+                    localTags: [],
+                    forwardInfo: nil,
+                    authorId: accountPeerId,
+                    text: "",
+                    attributes: [],
+                    media: [
+                        TelegramMediaAction(action: .giftStars(
+                            currency: "XTR",
+                            amount: count,
+                            count: count,
+                            cryptoCurrency: nil,
+                            cryptoAmount: nil,
+                            transactionId: nil
+                        ))
+                    ]
+                )
+                let _ = (self.context.account.postbox.transaction { transaction -> Void in
+                    let _ = transaction.addMessages([localMessage], location: .Random)
+                }
+                |> deliverOnMainQueue).startStandalone(next: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.progressProduct = nil
+                    self.updateInProgress(false)
+                    self.updated(transition: .easeInOut(duration: 0.2))
+                    self.completion(count)
+                })
+                return
+            }
+
+            guard let inAppPurchaseManager = self.context.inAppPurchaseManager, let storeProduct = product.storeProduct else {
                 return
             }
             
@@ -691,7 +782,7 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
             self.updateInProgress(true)
             self.updated(transition: .easeInOut(duration: 0.2))
             
-            let (currency, amount) = product.storeProduct.priceCurrencyAndAmount
+            let (currency, amount) = storeProduct.priceCurrencyAndAmount
             let purpose: AppStoreTransactionPurpose
             switch self.purpose {
             case let .gift(peerId):
@@ -705,7 +796,7 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
                 if let strongSelf = self {
                     let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
                     if available {
-                        strongSelf.paymentDisposable.set((inAppPurchaseManager.buyProduct(product.storeProduct, purpose: purpose)
+                        strongSelf.paymentDisposable.set((inAppPurchaseManager.buyProduct(storeProduct, purpose: purpose)
                         |> deliverOnMainQueue).start(next: { [weak self] status in
                             if let self, case .purchased = status {
                                 self.updateInProgress(false)
@@ -892,7 +983,7 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
                         balance: state.starsState?.balance,
                         options: context.component.options,
                         purpose: context.component.purpose,
-                        selectedProductId: state.progressProduct?.storeProduct.id,
+                        selectedProductId: state.progressProduct?.id,
                         forceDark: context.component.forceDark,
                         products: state.products,
                         expanded: state.isExpanded,

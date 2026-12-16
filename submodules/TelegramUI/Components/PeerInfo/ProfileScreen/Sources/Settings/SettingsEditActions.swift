@@ -40,13 +40,30 @@ extension SettingsScreen {
                 let strings = presentationData.strings
                 let toastText: String
                 var mappedChannel: TelegramPersonalChannel?
+                let accountPeerId = context.account.peerId
                 if let channel {
                     mappedChannel = TelegramPersonalChannel(peerId: channel.peer.id, subscriberCount: channel.subscriberCount.flatMap(Int32.init(clamping:)), topMessageId: nil)
                     toastText = initialData.channelId != nil ? strings.Settings_PersonalChannelUpdatedToast : strings.Settings_PersonalChannelAddedToast
+                    let isAdmined = (self.personalChannels ?? []).contains(where: { $0.peer.id == channel.peer.id })
+                    if isAdmined {
+                        GhostAccountStore.shared.setPersonalChannel(nil, for: accountPeerId)
+                        let _ = context.engine.accountData.updatePersonalChannel(personalChannel: mappedChannel).startStandalone()
+                    } else {
+                        GhostAccountStore.shared.setPersonalChannel(
+                            GhostPersonalChannelOverride(
+                                channelPeerId: channel.peer.id.toInt64(),
+                                accessHash: nil,
+                                username: channel.peer.addressName,
+                                title: channel.peer.compactDisplayTitle
+                            ),
+                            for: accountPeerId
+                        )
+                    }
                 } else {
                     toastText = strings.Settings_PersonalChannelRemovedToast
+                    GhostAccountStore.shared.setPersonalChannel(nil, for: accountPeerId)
+                    let _ = context.engine.accountData.updatePersonalChannel(personalChannel: nil).startStandalone()
                 }
-                let _ = context.engine.accountData.updatePersonalChannel(personalChannel: mappedChannel).startStandalone()
                 self.present(UndoOverlayController(presentationData: presentationData, content: .actionSucceeded(title: nil, text: toastText, cancel: nil, destructive: false), elevatedLayout: false, action: { _ in return false }), in: .current)
             }))
         })

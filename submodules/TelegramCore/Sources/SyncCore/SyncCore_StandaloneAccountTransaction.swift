@@ -138,11 +138,14 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
             }
             var previousRichText: RichTextMessageAttribute?
             var previousEphemeralReplacement: EphemeralReplacementMessageAttribute?
+            var previousGhostReactions: GhostLocalReactionsMessageAttribute?
             for attribute in previous {
                 if let attribute = attribute as? RichTextMessageAttribute {
                     previousRichText = attribute
                 } else if let attribute = attribute as? EphemeralReplacementMessageAttribute {
                     previousEphemeralReplacement = attribute
+                } else if let attribute = attribute as? GhostLocalReactionsMessageAttribute {
+                    previousGhostReactions = attribute
                 }
             }
             
@@ -185,6 +188,9 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
             }
             if let previousEphemeralReplacement, !updated.contains(where: { $0 is EphemeralReplacementMessageAttribute }) {
                 updated.append(previousEphemeralReplacement)
+            }
+            if let previousGhostReactions, !updated.contains(where: { $0 is GhostLocalReactionsMessageAttribute }) {
+                updated.append(previousGhostReactions)
             }
         },
         decodeMessageThreadInfo: { entry in

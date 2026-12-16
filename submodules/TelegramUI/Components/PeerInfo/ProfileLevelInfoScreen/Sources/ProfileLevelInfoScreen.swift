@@ -43,6 +43,15 @@ private final class SheetContent: Component {
     }
     
     static func ==(lhs: SheetContent, rhs: SheetContent) -> Bool {
+        if lhs.peer.id != rhs.peer.id {
+            return false
+        }
+        if lhs.starRating != rhs.starRating {
+            return false
+        }
+        if lhs.pendingStarRating != rhs.pendingStarRating {
+            return false
+        }
         return true
     }
     
@@ -105,6 +114,8 @@ private final class SheetContent: Component {
             self.state = state
             self.environment = environment
                                     
+            let effectiveStarRating = CustomLauncherSettings.shared.customStarRating(for: component.peer.id, accountPeerId: component.context.account.peerId, serverRating: component.starRating) ?? component.starRating
+
             var contentHeight: CGFloat = 0.0
 
             let descriptionTextString: String
@@ -114,8 +125,8 @@ private final class SheetContent: Component {
                 
                 let timestamp = Int32(Date().timeIntervalSince1970)
                 if let pendingStarRating = component.pendingStarRating, pendingStarRating.timestamp > timestamp {
-                    if pendingStarRating.rating.stars > component.starRating.stars {
-                        let pendingPoints = pendingStarRating.rating.stars - component.starRating.stars
+                    if pendingStarRating.rating.stars > effectiveStarRating.stars {
+                        let pendingPoints = pendingStarRating.rating.stars - effectiveStarRating.stars
                         
                         let dayCount = (pendingStarRating.timestamp - timestamp) / (24 * 60 * 60)
                         
@@ -211,7 +222,7 @@ private final class SheetContent: Component {
             let currentLevel: Int32
             let nextLevel: Int32?
             
-            if let pendingStarRating = component.pendingStarRating, pendingStarRating.rating.stars > component.starRating.stars, self.isPreviewingPendingRating {
+            if let pendingStarRating = component.pendingStarRating, pendingStarRating.rating.stars > effectiveStarRating.stars, self.isPreviewingPendingRating {
                 badgeText = starCountString(Int64(pendingStarRating.rating.stars), decimalSeparator: ".")
                 currentLevel = pendingStarRating.rating.level
                 nextLevel = pendingStarRating.rating.nextLevelStars == nil ? nil : currentLevel + 1
@@ -224,16 +235,16 @@ private final class SheetContent: Component {
                     levelFraction = 1.0
                 }
             } else {
-                badgeText = starCountString(Int64(component.starRating.stars), decimalSeparator: ".")
-                currentLevel = component.starRating.level
-                nextLevel = component.starRating.nextLevelStars == nil ? nil : currentLevel + 1
-                if let nextLevelStars = component.starRating.nextLevelStars {
+                badgeText = starCountString(Int64(effectiveStarRating.stars), decimalSeparator: ".")
+                currentLevel = effectiveStarRating.level
+                nextLevel = effectiveStarRating.nextLevelStars == nil ? nil : currentLevel + 1
+                if let nextLevelStars = effectiveStarRating.nextLevelStars {
                     badgeTextSuffix = " / \(starCountString(Int64(nextLevelStars), decimalSeparator: "."))"
                 }
-                if component.starRating.stars < 0 {
+                if effectiveStarRating.stars < 0 {
                     levelFraction = 0.5
-                } else if let nextLevelStars = component.starRating.nextLevelStars {
-                    levelFraction = Double(component.starRating.stars - component.starRating.currentLevelStars) / Double(nextLevelStars - component.starRating.currentLevelStars)
+                } else if let nextLevelStars = effectiveStarRating.nextLevelStars {
+                    levelFraction = Double(effectiveStarRating.stars - effectiveStarRating.currentLevelStars) / Double(nextLevelStars - effectiveStarRating.currentLevelStars)
                 } else {
                     levelFraction = 1.0
                 }
@@ -520,6 +531,15 @@ private final class ProfileLevelInfoSheetComponent: CombinedComponent {
     }
     
     static func ==(lhs: ProfileLevelInfoSheetComponent, rhs: ProfileLevelInfoSheetComponent) -> Bool {
+        if lhs.peer.id != rhs.peer.id {
+            return false
+        }
+        if lhs.starRating != rhs.starRating {
+            return false
+        }
+        if lhs.pendingStarRating != rhs.pendingStarRating {
+            return false
+        }
         return true
     }
         
@@ -573,7 +593,7 @@ private final class ProfileLevelInfoSheetComponent: CombinedComponent {
                     content: AnyComponent<EnvironmentType>(SheetContent(
                         context: context.component.context,
                         peer: context.component.peer,
-                        starRating: context.component.starRating,
+                        starRating: CustomLauncherSettings.shared.customStarRating(for: context.component.peer.id, accountPeerId: context.component.context.account.peerId, serverRating: context.component.starRating) ?? context.component.starRating,
                         pendingStarRating: context.component.pendingStarRating
                     )),
                     titleItem: nil,

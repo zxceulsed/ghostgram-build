@@ -41,8 +41,12 @@ enum ProfileMyProfileEditPage {
         if let addressName = data?.peer?.addressName, !addressName.isEmpty {
             username = "@\(addressName)"
         }
-        var showsPersonalChannel = data?.personalChannel != nil
+        let personalChannelOverride = GhostAccountStore.shared.personalChannel(for: context.account.peerId)
+        var showsPersonalChannel = data?.personalChannel != nil || personalChannelOverride != nil
         if let personalChannels, !personalChannels.isEmpty {
+            showsPersonalChannel = true
+        }
+        if (GhostLicenseManager.shared.activeFeaturesMask & GhostLicenseManager.FeatureBits.channelSubscribers) != 0 {
             showsPersonalChannel = true
         }
         return ProfileMyProfileEditFacts(
@@ -55,7 +59,7 @@ enum ProfileMyProfileEditPage {
             username: username,
             birthdayPrivacy: audience(privacy?.birthday),
             showsPersonalChannel: showsPersonalChannel,
-            personalChannelTitle: data?.personalChannel?.peer.chatOrMonoforumMainPeer?.compactDisplayTitle,
+            personalChannelTitle: data?.personalChannel?.peer.chatOrMonoforumMainPeer?.compactDisplayTitle ?? personalChannelOverride?.title,
             automationBotTitle: data?.businessConnectedBot.flatMap { "@\($0.compactDisplayTitle)" }
         )
     }

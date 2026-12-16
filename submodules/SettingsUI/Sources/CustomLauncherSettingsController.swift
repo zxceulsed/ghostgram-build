@@ -14,6 +14,7 @@ private final class CustomLauncherSettingsArguments {
     let openGiftWardrobe: () -> Void
     let openChannelSubscribers: () -> Void
     let openCustomStars: () -> Void
+    let openCustomPremium: () -> Void
     let updateHideOnline: (Bool) -> Void
     let updateDontMarkRead: (Bool) -> Void
     let updateHideTyping: (Bool) -> Void
@@ -31,6 +32,7 @@ private final class CustomLauncherSettingsArguments {
         openGiftWardrobe: @escaping () -> Void,
         openChannelSubscribers: @escaping () -> Void,
         openCustomStars: @escaping () -> Void,
+        openCustomPremium: @escaping () -> Void,
         updateHideOnline: @escaping (Bool) -> Void,
         updateDontMarkRead: @escaping (Bool) -> Void,
         updateHideTyping: @escaping (Bool) -> Void,
@@ -47,6 +49,7 @@ private final class CustomLauncherSettingsArguments {
         self.openGiftWardrobe = openGiftWardrobe
         self.openChannelSubscribers = openChannelSubscribers
         self.openCustomStars = openCustomStars
+        self.openCustomPremium = openCustomPremium
         self.updateHideOnline = updateHideOnline
         self.updateDontMarkRead = updateDontMarkRead
         self.updateHideTyping = updateHideTyping
@@ -62,6 +65,7 @@ private final class CustomLauncherSettingsArguments {
 
 private enum CustomLauncherSettingsSection: Int32 {
     case license
+    case premium
     case wardrobe
     case ghost
     case features
@@ -74,6 +78,10 @@ private enum CustomLauncherSettingsEntry: ItemListNodeEntry {
     case licenseInfo(text: String)
     case licenseRefresh
     case licenseOpenBot
+
+    case premiumHeader
+    case premiumItem(enabled: Bool)
+    case premiumFooter
 
     case wardrobeHeader
     case wardrobeItem(enabled: Bool, count: Int)
@@ -108,6 +116,8 @@ private enum CustomLauncherSettingsEntry: ItemListNodeEntry {
         switch self {
         case .licenseHeader, .licenseInfo, .licenseRefresh, .licenseOpenBot:
             return CustomLauncherSettingsSection.license.rawValue
+        case .premiumHeader, .premiumItem, .premiumFooter:
+            return CustomLauncherSettingsSection.premium.rawValue
         case .wardrobeHeader, .wardrobeItem, .wardrobeFooter:
             return CustomLauncherSettingsSection.wardrobe.rawValue
         case .ghostHeader, .hideOnline, .dontMarkRead, .hideTyping, .anonymousStories, .ghostFooter:
@@ -131,6 +141,12 @@ private enum CustomLauncherSettingsEntry: ItemListNodeEntry {
             return 2
         case .licenseOpenBot:
             return 3
+        case .premiumHeader:
+            return 100
+        case .premiumItem:
+            return 101
+        case .premiumFooter:
+            return 102
         case .wardrobeHeader:
             return 4
         case .wardrobeItem:
@@ -201,6 +217,14 @@ private enum CustomLauncherSettingsEntry: ItemListNodeEntry {
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Продлить / Сбросить в боте", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.openSalesBot()
             })
+        case .premiumHeader:
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "TELEGRAM PREMIUM", sectionId: self.section)
+        case let .premiumItem(enabled):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Telegram Premium", label: enabled ? "Вкл" : "Выкл", sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                arguments.openCustomPremium()
+            })
+        case .premiumFooter:
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Значок Premium, любые кастомные эмодзи и реакции, эмодзи-статус, цвет имени/профиля, эксклюзивные иконки приложения и отключение рекламы."), sectionId: self.section)
         case .wardrobeHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "ВИЗУАЛЬНЫЕ ПОДАРКИ", sectionId: self.section)
         case let .wardrobeItem(enabled, count):
@@ -315,6 +339,10 @@ private func customLauncherSettingsEntries(state: CustomLauncherSettingsState, w
     entries.append(.licenseRefresh)
     entries.append(.licenseOpenBot)
 
+    entries.append(.premiumHeader)
+    entries.append(.premiumItem(enabled: state.customPremiumEnabled))
+    entries.append(.premiumFooter)
+
     entries.append(.wardrobeHeader)
     entries.append(.wardrobeItem(enabled: state.giftWardrobeEnabled, count: wardrobeCount))
     entries.append(.wardrobeFooter)
@@ -365,6 +393,9 @@ public func customLauncherSettingsController(context: AccountContext) -> ViewCon
         },
         openCustomStars: {
             pushControllerImpl?(customStarsSettingsController(context: context))
+        },
+        openCustomPremium: {
+            pushControllerImpl?(customPremiumSettingsController(context: context))
         },
         updateHideOnline: { value in
             CustomLauncherSettings.shared.update { $0.hideOnlineStatus = value }
@@ -430,4 +461,111 @@ public func customLauncherSettingsController(context: AccountContext) -> ViewCon
         controller?.push(target)
     }
     return controller
+}
+
+private final class CustomPremiumSettingsArguments {
+    let toggleEnabled: (Bool) -> Void
+    let resetOverlay: () -> Void
+
+    init(toggleEnabled: @escaping (Bool) -> Void, resetOverlay: @escaping () -> Void) {
+        self.toggleEnabled = toggleEnabled
+        self.resetOverlay = resetOverlay
+    }
+}
+
+private enum CustomPremiumSettingsSection: Int32 {
+    case main
+    case actions
+}
+
+private enum CustomPremiumSettingsEntry: ItemListNodeEntry {
+    case mainHeader
+    case enabled(Bool)
+    case mainFooter
+    case resetStyling
+
+    var section: ItemListSectionId {
+        switch self {
+        case .mainHeader, .enabled, .mainFooter:
+            return CustomPremiumSettingsSection.main.rawValue
+        case .resetStyling:
+            return CustomPremiumSettingsSection.actions.rawValue
+        }
+    }
+
+    var stableId: Int32 {
+        switch self {
+        case .mainHeader:
+            return 0
+        case .enabled:
+            return 1
+        case .mainFooter:
+            return 2
+        case .resetStyling:
+            return 3
+        }
+    }
+
+    static func < (lhs: CustomPremiumSettingsEntry, rhs: CustomPremiumSettingsEntry) -> Bool {
+        return lhs.stableId < rhs.stableId
+    }
+
+    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
+        let arguments = arguments as! CustomPremiumSettingsArguments
+        switch self {
+        case .mainHeader:
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: "TELEGRAM PREMIUM", sectionId: self.section)
+        case let .enabled(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Активировать Telegram Premium", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.toggleEnabled(value)
+            })
+        case .mainFooter:
+            return ItemListTextItem(presentationData: presentationData, text: .plain("Включает значок Premium, разблокирует установку любого эмодзи-статуса, отправку кастомных эмодзи и реакций, выбор цвета имени и профиля, эксклюзивные иконки приложения и отключает рекламу в каналах. При выключении аккаунт мгновенно возвращается к реальному состоянию."), sectionId: self.section)
+        case .resetStyling:
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Сбросить оформление профиля", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                arguments.resetOverlay()
+            })
+        }
+    }
+}
+
+public func customPremiumSettingsController(context: AccountContext) -> ViewController {
+    let arguments = CustomPremiumSettingsArguments(
+        toggleEnabled: { value in
+            CustomLauncherSettings.shared.update { $0.customPremiumEnabled = value }
+        },
+        resetOverlay: {
+            GhostAccountStore.shared.clearPremiumOverlay(for: context.account.peerId)
+        }
+    )
+
+    let signal = combineLatest(queue: .mainQueue(),
+        context.sharedContext.presentationData,
+        CustomLauncherSettings.shared.signal
+    )
+    |> deliverOnMainQueue
+    |> map { presentationData, settingsState -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let entries: [CustomPremiumSettingsEntry] = [
+            .mainHeader,
+            .enabled(settingsState.customPremiumEnabled),
+            .mainFooter,
+            .resetStyling
+        ]
+        let controllerState = ItemListControllerState(
+            presentationData: ItemListPresentationData(presentationData),
+            title: .text("Telegram Premium"),
+            leftNavigationButton: nil,
+            rightNavigationButton: nil,
+            backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back)
+        )
+        let listState = ItemListNodeState(
+            presentationData: ItemListPresentationData(presentationData),
+            entries: entries,
+            style: .blocks,
+            animateChanges: true
+        )
+        return (controllerState, (listState, arguments))
+    }
+
+    return ItemListController(context: context, state: signal)
 }

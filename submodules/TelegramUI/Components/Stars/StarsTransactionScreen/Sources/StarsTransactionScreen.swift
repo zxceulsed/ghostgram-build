@@ -406,21 +406,24 @@ private final class StarsTransactionSheetContent: CombinedComponent {
                     transactionPeer = transaction.peer
                     isSubscriptionFee = true
                 } else if transaction.flags.contains(.isGift) {
-                    titleText = strings.Stars_Gift_Received_Title
+                    let incoming = transaction.count.amount > StarsAmount.zero
+                    if case let .peer(peer) = transaction.peer {
+                        toPeer = peer
+                    }
+                    titleText = incoming ? strings.Stars_Gift_Received_Title : strings.Stars_Gift_Sent_Title
                     count = transaction.count
                     
                     if count.currency == .ton {
                         descriptionText = strings.Stars_Gift_Ton_Text
-                    } else {
+                    } else if incoming {
                         descriptionText = strings.Stars_Gift_Received_Text
+                    } else {
+                        descriptionText = strings.Stars_Gift_Sent_Text(toPeer?.compactDisplayTitle ?? "").string
                     }
                     
                     countOnTop = true
                     transactionId = transaction.id
                     date = transaction.date
-                    if case let .peer(peer) = transaction.peer {
-                        toPeer = peer
-                    }
                     transactionPeer = transaction.peer
                     isGift = true
                 } else if let starrefCommissionPermille = transaction.starrefCommissionPermille {

@@ -1365,6 +1365,49 @@ extension StoreMessage {
                     attributes.append(ReactionsMessageAttribute(apiReactions: reactions))
                 }
                 
+                let resolvedMessageId = MessageId(peerId: peerId, namespace: namespace, id: id)
+                let savedCustomEmojis = GhostAccountStore.shared.customEmojiEntities(accountPeerId: accountPeerId, messageId: resolvedMessageId)
+                if !savedCustomEmojis.isEmpty {
+                    var existingEntities = entitiesAttribute?.entities ?? []
+                    for saved in savedCustomEmojis {
+                        let range = saved.lowerBound ..< saved.upperBound
+                        let alreadyPresent = existingEntities.contains { entity in
+                            if case let .CustomEmoji(_, fileId) = entity.type {
+                                return entity.range == range && fileId == saved.fileId
+                            }
+                            return false
+                        }
+                        if !alreadyPresent {
+                            existingEntities.append(MessageTextEntity(range: range, type: .CustomEmoji(stickerPack: nil, fileId: saved.fileId)))
+                        }
+                    }
+                    attributes = attributes.filter { !($0 is TextEntitiesMessageAttribute) }
+                    attributes.append(TextEntitiesMessageAttribute(entities: existingEntities))
+                }
+                
+                let savedStarReaction = GhostAccountStore.shared.starReaction(accountPeerId: accountPeerId, messageId: resolvedMessageId)
+                let savedCustomReactions = GhostAccountStore.shared.customEmojiReactions(accountPeerId: accountPeerId, messageId: resolvedMessageId)
+                if savedStarReaction != nil || !savedCustomReactions.isEmpty {
+                    let privacy: TelegramPaidReactionPrivacy
+                    if let savedStarReaction {
+                        if savedStarReaction.isAnonymous {
+                            privacy = .anonymous
+                        } else if let senderId = savedStarReaction.senderPeerId, PeerId(senderId) != accountPeerId {
+                            privacy = .peer(PeerId(senderId))
+                        } else {
+                            privacy = .default
+                        }
+                    } else {
+                        privacy = .default
+                    }
+                    attributes.append(GhostLocalReactionsMessageAttribute(
+                        accountPeerId: accountPeerId,
+                        paidStarsCount: savedStarReaction?.count ?? 0,
+                        paidStarsPrivacy: privacy,
+                        customReactions: savedCustomReactions.map { .custom($0) }
+                    ))
+                }
+                
                 // A non-regular message (scheduled, quick reply, ...) has no replies; the server has sent a group's
                 // scheduled message with a large count, which the bubble showed beside the time.
                 if let replies = replies, !Namespaces.Message.allNonRegular.contains(namespace) {
@@ -1569,6 +1612,49 @@ extension StoreMessage {
             
                 if let reactions = reactions {
                     attributes.append(ReactionsMessageAttribute(apiReactions: reactions))
+                }
+                
+                let resolvedMessageId = MessageId(peerId: peerId, namespace: namespace, id: id)
+                let savedCustomEmojis = GhostAccountStore.shared.customEmojiEntities(accountPeerId: accountPeerId, messageId: resolvedMessageId)
+                if !savedCustomEmojis.isEmpty {
+                    var existingEntities = entitiesAttribute?.entities ?? []
+                    for saved in savedCustomEmojis {
+                        let range = saved.lowerBound ..< saved.upperBound
+                        let alreadyPresent = existingEntities.contains { entity in
+                            if case let .CustomEmoji(_, fileId) = entity.type {
+                                return entity.range == range && fileId == saved.fileId
+                            }
+                            return false
+                        }
+                        if !alreadyPresent {
+                            existingEntities.append(MessageTextEntity(range: range, type: .CustomEmoji(stickerPack: nil, fileId: saved.fileId)))
+                        }
+                    }
+                    attributes = attributes.filter { !($0 is TextEntitiesMessageAttribute) }
+                    attributes.append(TextEntitiesMessageAttribute(entities: existingEntities))
+                }
+                
+                let savedStarReaction = GhostAccountStore.shared.starReaction(accountPeerId: accountPeerId, messageId: resolvedMessageId)
+                let savedCustomReactions = GhostAccountStore.shared.customEmojiReactions(accountPeerId: accountPeerId, messageId: resolvedMessageId)
+                if savedStarReaction != nil || !savedCustomReactions.isEmpty {
+                    let privacy: TelegramPaidReactionPrivacy
+                    if let savedStarReaction {
+                        if savedStarReaction.isAnonymous {
+                            privacy = .anonymous
+                        } else if let senderId = savedStarReaction.senderPeerId, PeerId(senderId) != accountPeerId {
+                            privacy = .peer(PeerId(senderId))
+                        } else {
+                            privacy = .default
+                        }
+                    } else {
+                        privacy = .default
+                    }
+                    attributes.append(GhostLocalReactionsMessageAttribute(
+                        accountPeerId: accountPeerId,
+                        paidStarsCount: savedStarReaction?.count ?? 0,
+                        paidStarsPrivacy: privacy,
+                        customReactions: savedCustomReactions.map { .custom($0) }
+                    ))
                 }
                 
                 var storeFlags = StoreMessageFlags()

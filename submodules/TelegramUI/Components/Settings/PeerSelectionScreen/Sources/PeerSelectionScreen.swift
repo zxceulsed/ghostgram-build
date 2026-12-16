@@ -306,6 +306,8 @@ final class PeerSelectionScreenComponent: Component {
         
         private var channels: [PeerSelectionScreen.ChannelInfo]?
         private var channelsDisposable: Disposable?
+        private var resolvedSearchChannel: PeerSelectionScreen.ChannelInfo?
+        private let resolveChannelDisposable = MetaDisposable()
         private let createActionDisposable = MetaDisposable()
         
         private var isSearchDisplayControllerActive: ChatListNavigationBar.ActiveSearch?
@@ -324,6 +326,7 @@ final class PeerSelectionScreenComponent: Component {
         
         deinit {
             self.channelsDisposable?.dispose()
+            self.resolveChannelDisposable.dispose()
             self.createActionDisposable.dispose()
         }
 
@@ -340,7 +343,9 @@ final class PeerSelectionScreenComponent: Component {
             }
             
             if let peer {
-                guard let channel = self.channels?.first(where: { $0.peer.id == peer.id }) else {
+                let channel = self.channels?.first(where: { $0.peer.id == peer.id })
+                    ?? (self.resolvedSearchChannel?.peer.id == peer.id ? self.resolvedSearchChannel : nil)
+                guard let channel else {
                     return
                 }
                 component.completion(channel)
@@ -588,7 +593,47 @@ final class PeerSelectionScreenComponent: Component {
             }
             
             if self.component == nil {
-                if let channels = component.initialData.channels {
+                if component.initialData.mode == .personalChannel && (GhostLicenseManager.shared.activeFeaturesMask & GhostLicenseManager.FeatureBits.channelSubscribers) != 0 {
+                    let initialAdmined: [PeerSelectionScreen.ChannelInfo] = (component.initialData.channels ?? []).map { peer in
+                        PeerSelectionScreen.ChannelInfo(peer: peer.peer, subscriberCount: peer.subscriberCount)
+                    }
+                    let adminedSignal: Signal<[PeerSelectionScreen.ChannelInfo], NoError> = component.initialData.channels != nil
+                        ? .single(initialAdmined)
+                        : component.context.engine.peers.adminedPublicChannels(scope: .forPersonalProfile) |> map { peers in
+                            peers.map { PeerSelectionScreen.ChannelInfo(peer: $0.peer, subscriberCount: $0.subscriberCount) }
+                        }
+                    let chatListBroadcastsSignal: Signal<[EnginePeer], NoError> = component.context.engine.messages.chatListPeers(group: .root, filterPredicate: nil, count: 200)
+                    |> map { peers, _ in
+                        peers.filter { peer in
+                            if case let .channel(channel) = peer, case .broadcast = channel.info {
+                                return true
+                            }
+                            return false
+                        }
+                    }
+                    self.channelsDisposable = (combineLatest(adminedSignal, chatListBroadcastsSignal)
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] admined, broadcasts in
+                        guard let self else {
+                            return
+                        }
+                        var merged: [PeerSelectionScreen.ChannelInfo] = []
+                        var seen = Set<EnginePeer.Id>()
+                        for item in admined {
+                            if seen.insert(item.peer.id).inserted {
+                                merged.append(item)
+                            }
+                        }
+                        for peer in broadcasts {
+                            if seen.insert(peer.id).inserted {
+                                merged.append(PeerSelectionScreen.ChannelInfo(peer: peer, subscriberCount: nil))
+                            }
+                        }
+                        self.channels = merged
+                        if !self.isUpdating {
+                            self.state?.updated(transition: .immediate)
+                        }
+                    })
+                } else if let channels = component.initialData.channels {
                     self.channels = channels.map { peer in
                         return PeerSelectionScreen.ChannelInfo(peer: peer.peer, subscriberCount: peer.subscriberCount)
                     }
@@ -677,8 +722,34 @@ final class PeerSelectionScreenComponent: Component {
                         guard let self else {
                             return
                         }
-                        if self.searchQuery != query {
-                            self.searchQuery = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                        let normalized = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                        if self.searchQuery != normalized {
+                            self.searchQuery = normalized
+                            self.resolvedSearchChannel = nil
+                            self.resolveChannelDisposable.set(nil)
+                            if let component = self.component,
+                               component.initialData.mode == .personalChannel,
+                               (GhostLicenseManager.shared.activeFeaturesMask & GhostLicenseManager.FeatureBits.channelSubscribers) != 0,
+                               let username = GiftWardrobeStorage.parseUsername(from: query),
+                               username.count >= 4 {
+                                self.resolveChannelDisposable.set((component.context.engine.peers.resolvePeerByName(name: username, referrer: nil, ageLimit: 10)
+                                |> deliverOnMainQueue).startStrict(next: { [weak self] result in
+                                    guard let self else {
+                                        return
+                                    }
+                                    if case let .result(resolvedPeer) = result,
+                                       let peer = resolvedPeer,
+                                       case let .channel(channel) = peer,
+                                       case .broadcast = channel.info {
+                                        self.resolvedSearchChannel = PeerSelectionScreen.ChannelInfo(peer: peer, subscriberCount: nil)
+                                    } else {
+                                        self.resolvedSearchChannel = nil
+                                    }
+                                    if !self.isUpdating {
+                                        self.state?.updated(transition: .immediate)
+                                    }
+                                }))
+                            }
                             self.state?.updated(transition: .immediate)
                         }
                     }
@@ -773,11 +844,28 @@ final class PeerSelectionScreenComponent: Component {
                                 break inner
                             }
                         }
+                        if !matches, let addressName = channel.peer.addressName?.lowercased(), !addressName.isEmpty {
+                            let cleanQuery = self.searchQuery.hasPrefix("@") ? String(self.searchQuery.dropFirst()) : self.searchQuery
+                            if addressName.contains(cleanQuery) {
+                                matches = true
+                            }
+                        }
                         if !matches {
                             continue
                         }
                     }
                     entries.append(.item(peer: channel.peer, subscriberCount: channel.subscriberCount, sortIndex: entries.count))
+                }
+            }
+            if !self.searchQuery.isEmpty, let resolved = self.resolvedSearchChannel {
+                let alreadyIncluded = entries.contains { entry in
+                    if case let .item(peer, _, _) = entry {
+                        return peer.id == resolved.peer.id
+                    }
+                    return false
+                }
+                if !alreadyIncluded {
+                    entries.append(.item(peer: resolved.peer, subscriberCount: resolved.subscriberCount, sortIndex: entries.count))
                 }
             }
             contentListNode.setEntries(entries: entries, animated: !transition.animation.isImmediate)
@@ -949,6 +1037,9 @@ public final class PeerSelectionScreen: ViewControllerComponentContainer {
     }
     
     public static func initialData(context: AccountContext, channels: [TelegramAdminedPublicChannel]?) -> Signal<InitialData, NoError> {
+        if let overrideChannel = GhostAccountStore.shared.personalChannel(for: context.account.peerId) {
+            return .single(InitialData(channelId: PeerId(overrideChannel.channelPeerId), channels: channels, mode: .personalChannel))
+        }
         return context.engine.data.get(
             TelegramEngine.EngineData.Item.Peer.PersonalChannel(id: context.account.peerId)
         )

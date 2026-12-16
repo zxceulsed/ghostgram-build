@@ -764,9 +764,22 @@ private func peerInfoPersonalOrLinkedChannel(context: AccountContext, peerId: En
             return .single(.known(nil))
         }
         if case .user = peer {
-            return context.engine.data.subscribe(
+            let serverChannel = context.engine.data.subscribe(
                 TelegramEngine.EngineData.Item.Peer.PersonalChannel(id: peerId)
             )
+            if peerId == context.account.peerId {
+                return combineLatest(
+                    serverChannel,
+                    GhostAccountStore.shared.personalChannelSignal(for: context.account.peerId)
+                )
+                |> map { serverValue, overrideValue -> TelegramEngine.EngineData.Item.Peer.PersonalChannel.Result in
+                    if let overrideValue {
+                        return .known(TelegramPersonalChannel(peerId: PeerId(overrideValue.channelPeerId), subscriberCount: nil, topMessageId: nil))
+                    }
+                    return serverValue
+                }
+            }
+            return serverChannel
         } else if case let .channel(channel) = peer, case let .broadcast(info) = channel.info, info.flags.contains(.hasMonoforum), let linkedMonoforumId = channel.linkedMonoforumId {
             return .single(CachedTelegramPersonalChannel.known(TelegramPersonalChannel(peerId: linkedMonoforumId, subscriberCount: nil, topMessageId: nil)))
         }
@@ -798,7 +811,7 @@ private func peerInfoPersonalOrLinkedChannel(context: AccountContext, peerId: En
             )
             
             return combineLatest(
-                context.account.postbox.aroundMessageHistoryViewForLocation(.peer(peerId: channelPeer.id, threadId: nil), anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), count: 10, clipHoles: false, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: Set(), tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .not(Namespaces.Message.allNonRegular), orderStatistics: []),
+                context.account.viewTracker.aroundMessageHistoryViewForLocation(.peer(peerId: channelPeer.id, threadId: nil), index: .upperBound, anchorIndex: .upperBound, count: 10, clipHoles: false, fixedCombinedReadStates: nil, tag: nil),
                 context.engine.data.subscribe(
                     TelegramEngine.EngineData.Item.Peer.StoryStats(id: channelPeer.id)
                 ),
@@ -1753,8 +1766,15 @@ public func peerInfoScreenData(
                     linkedCommunityData = .single(nil)
                 }
                 
-                return combineLatest(linkedCommunityData, sharedMediaPeer)
-                |> map { linkedCommunityData, sharedMediaPeer -> PeerInfoScreenData in
+                let ratingSettingsSignal: Signal<(Bool, Int32, Int64, Bool), NoError> = CustomLauncherSettings.shared.signal
+                |> map { ($0.customStarRatingEnabled, $0.customStarRatingLevel, $0.customStarRatingStars, $0.customStarsBalanceEnabled) }
+                |> distinctUntilChanged { $0 == $1 }
+                let ratingSpentSignal: Signal<Int64, NoError> = userPeerId == context.account.peerId
+                    ? GhostAccountStore.shared.starRatingSpentSignal(for: context.account.peerId)
+                    : .single(0)
+
+                return combineLatest(linkedCommunityData, sharedMediaPeer, ratingSettingsSignal, ratingSpentSignal)
+                |> map { linkedCommunityData, sharedMediaPeer, _, _ -> PeerInfoScreenData in
                     var effectiveStatus = status
                     if let linkedPeer = linkedCommunityData?.cachedData?.linkedPeers.first(where: { $0.peerId == userPeerId }), linkedPeer.visible == false, let status = effectiveStatus {
                         effectiveStatus = peerInfoStatusWithHiddenCommunityPrefix(status, strings: strings)

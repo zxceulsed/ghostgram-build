@@ -146,18 +146,22 @@ private class AdMessagesHistoryContextImpl {
         self.stateValue = State(interPostInterval: nil, messages: [])
 
         if messageId == nil {
-            self.state.set(CachedState.getCached(postbox: account.postbox, peerId: peerId)
-            |> mapToSignal { cachedState -> Signal<State, NoError> in
-                if let cachedState = cachedState, cachedState.timestamp >= Int32(Date().timeIntervalSince1970) - 5 * 60 {
-                    return account.postbox.transaction { transaction -> State in
-                        return State(interPostInterval: cachedState.interPostInterval, messages: cachedState.messages.compactMap { message -> Message? in
-                            return message.toMessage(peerId: peerId, transaction: transaction)
-                        })
+            if CustomLauncherSettings.shared.current.customPremiumEnabled {
+                self.state.set(.single(State(interPostInterval: nil, messages: [])))
+            } else {
+                self.state.set(CachedState.getCached(postbox: account.postbox, peerId: peerId)
+                |> mapToSignal { cachedState -> Signal<State, NoError> in
+                    if let cachedState = cachedState, cachedState.timestamp >= Int32(Date().timeIntervalSince1970) - 5 * 60 {
+                        return account.postbox.transaction { transaction -> State in
+                            return State(interPostInterval: cachedState.interPostInterval, messages: cachedState.messages.compactMap { message -> Message? in
+                                return message.toMessage(peerId: peerId, transaction: transaction)
+                            })
+                        }
+                    } else {
+                        return .single(State(interPostInterval: nil, messages: []))
                     }
-                } else {
-                    return .single(State(interPostInterval: nil, messages: []))
-                }
-            })
+                })
+            }
         }
 
         if !activateManually {
@@ -175,6 +179,11 @@ private class AdMessagesHistoryContextImpl {
             return
         }
         self.isActivated = true
+        
+        if CustomLauncherSettings.shared.current.customPremiumEnabled {
+            self.stateValue = State(interPostInterval: nil, messages: [])
+            return
+        }
         
         let peerId = self.peerId
         let accountPeerId = self.account.peerId

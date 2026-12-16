@@ -1466,7 +1466,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         var subtitleRatingSize: CGSize?
 
-        if let peer = self.peer, let customRating = CustomLauncherSettings.shared.customStarRating(for: peer.id, accountPeerId: self.context.account.peerId) {
+        if let peer = self.peer, let customRating = CustomLauncherSettings.shared.customStarRating(for: peer.id, accountPeerId: self.context.account.peerId, serverRating: (cachedData as? CachedUserData)?.starRating) {
             self.currentStarRating = customRating
             self.currentPendingStarRating = nil
         } else if let cachedData = cachedData as? CachedUserData, let starRating = cachedData.starRating {

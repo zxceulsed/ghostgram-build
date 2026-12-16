@@ -139,7 +139,8 @@ final class GhostLicenseTests: XCTestCase {
             customStarRatingEnabled: true,
             customStarRatingLevel: 99,
             customStarRatingStars: 999999,
-            visualGiftSending: true
+            visualGiftSending: true,
+            customPremiumEnabled: true
         )
 
         let maskedZero = enabledState.masked(by: 0)
@@ -157,6 +158,7 @@ final class GhostLicenseTests: XCTestCase {
         XCTAssertFalse(maskedZero.customStarsBalanceEnabled)
         XCTAssertFalse(maskedZero.customStarRatingEnabled)
         XCTAssertFalse(maskedZero.visualGiftSending)
+        XCTAssertFalse(maskedZero.customPremiumEnabled)
 
         let unmasked = enabledState.masked(by: GhostLicenseManager.FeatureBits.allFeatures)
         XCTAssertEqual(unmasked, enabledState)
@@ -183,5 +185,22 @@ final class GhostLicenseTests: XCTestCase {
         XCTAssertGreaterThan(uptime, 0)
         let bootUUID = GhostMonotonicClock.bootSessionUUID()
         XCTAssertFalse(bootUUID.isEmpty)
+    }
+
+    func testDynamicStarRatingProgression() {
+        let r0 = CustomLauncherSettings.starRating(fromTotalStars: 0)
+        XCTAssertEqual(r0.level, 0)
+        XCTAssertEqual(r0.currentLevelStars, 0)
+        XCTAssertEqual(r0.nextLevelStars, 50)
+
+        let r1 = CustomLauncherSettings.starRating(fromTotalStars: 50)
+        XCTAssertEqual(r1.level, 1)
+        XCTAssertEqual(r1.currentLevelStars, 50)
+        XCTAssertEqual(r1.nextLevelStars, 150)
+
+        let r10 = CustomLauncherSettings.starRating(fromTotalStars: 11500)
+        XCTAssertEqual(r10.level, 10)
+        XCTAssertEqual(r10.currentLevelStars, 11000)
+        XCTAssertEqual(r10.nextLevelStars, 15000)
     }
 }

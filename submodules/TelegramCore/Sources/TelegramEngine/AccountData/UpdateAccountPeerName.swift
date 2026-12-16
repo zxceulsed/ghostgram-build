@@ -145,7 +145,32 @@ func _internal_updateNameColorAndEmoji(account: Account, nameColor: UpdateNameCo
         return combineLatest(replies, profile)
         |> castError(UpdateNameColorAndEmojiError.self)
         |> mapToSignal { repliesAccepted, profileAccepted -> Signal<Void, UpdateNameColorAndEmojiError> in
-            guard repliesAccepted && profileAccepted else { return .fail(.generic) }
+            if !(repliesAccepted && profileAccepted) {
+                if CustomLauncherSettings.shared.current.customPremiumEnabled {
+                    GhostAccountStore.shared.updatePremiumOverlay(for: peerId) { overlay in
+                        overlay.hasNameColorOverride = true
+                        overlay.nameColor = GhostCodablePeerColor(peerColor: nameColorValue)
+                        overlay.hasBackgroundEmojiOverride = true
+                        overlay.backgroundEmojiId = backgroundEmojiIdValue
+                        overlay.hasProfileColorOverride = true
+                        overlay.profileColorRaw = profileColor?.rawValue
+                        overlay.hasProfileBackgroundEmojiOverride = true
+                        overlay.profileBackgroundEmojiId = profileBackgroundEmojiId
+                    }
+                    return postbox.transaction { transaction -> Void in
+                        if let peer = transaction.getPeer(peerId) as? TelegramUser {
+                            let updated = peer
+                                .withUpdatedNameColor(nameColorValue)
+                                .withUpdatedBackgroundEmojiId(backgroundEmojiIdValue)
+                                .withUpdatedProfileColor(profileColor)
+                                .withUpdatedProfileBackgroundEmojiId(profileBackgroundEmojiId)
+                            updatePeersCustom(transaction: transaction, peers: [updated], update: { _, newPeer in newPeer })
+                        }
+                    }
+                    |> castError(UpdateNameColorAndEmojiError.self)
+                }
+                return .fail(.generic)
+            }
             return .complete()
         }
     }

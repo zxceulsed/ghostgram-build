@@ -177,6 +177,7 @@ public func mergedMessageReactions(attributes: [MessageAttribute], isTags: Bool)
     var current: ReactionsMessageAttribute?
     var pending: PendingReactionsMessageAttribute?
     var pendingStars: PendingStarsReactionsMessageAttribute?
+    var ghostLocal: GhostLocalReactionsMessageAttribute?
     for attribute in attributes {
         if let attribute = attribute as? ReactionsMessageAttribute {
             current = attribute
@@ -184,10 +185,12 @@ public func mergedMessageReactions(attributes: [MessageAttribute], isTags: Bool)
             pending = attribute
         } else if let attribute = attribute as? PendingStarsReactionsMessageAttribute {
             pendingStars = attribute
+        } else if let attribute = attribute as? GhostLocalReactionsMessageAttribute {
+            ghostLocal = attribute
         }
     }
     
-    let result: ReactionsMessageAttribute?
+    var baseResult: ReactionsMessageAttribute?
     if let pending = pending, let accountPeerId = pending.accountPeerId {
         var reactions = current?.reactions ?? []
         var recentPeers = current?.recentPeers ?? []
@@ -197,15 +200,84 @@ public func mergedMessageReactions(attributes: [MessageAttribute], isTags: Bool)
         recentPeers = updatedRecentPeers
         
         if !reactions.isEmpty {
-            result = ReactionsMessageAttribute(canViewList: current?.canViewList ?? false, isTags: current?.isTags ?? isTags, reactions: reactions, recentPeers: recentPeers, topPeers: current?.topPeers ?? [])
+            baseResult = ReactionsMessageAttribute(canViewList: current?.canViewList ?? false, isTags: current?.isTags ?? isTags, reactions: reactions, recentPeers: recentPeers, topPeers: current?.topPeers ?? [])
         } else {
-            result = nil
+            baseResult = nil
         }
     } else if let current {
-        result = current
+        baseResult = current
     } else {
-        result = nil
+        baseResult = nil
     }
+    
+    if let ghostLocal {
+        let settings = CustomLauncherSettings.shared.current
+        if settings.customPremiumEnabled && !ghostLocal.customReactions.isEmpty {
+            var reactions = baseResult?.reactions ?? []
+            var recentPeers = baseResult?.recentPeers ?? []
+            var nextChosenOrder: Int32 = (reactions.compactMap(\.chosenOrder).max() ?? -1) + 1
+            for customReaction in ghostLocal.customReactions {
+                if let idx = reactions.firstIndex(where: { $0.value == customReaction }) {
+                    if reactions[idx].chosenOrder == nil {
+                        reactions[idx] = MessageReaction(value: customReaction, count: reactions[idx].count + 1, chosenOrder: nextChosenOrder)
+                        nextChosenOrder += 1
+                    }
+                } else {
+                    reactions.append(MessageReaction(value: customReaction, count: 1, chosenOrder: nextChosenOrder))
+                    nextChosenOrder += 1
+                }
+                if let accountPeerId = ghostLocal.accountPeerId, !recentPeers.contains(where: { $0.value == customReaction && $0.peerId == accountPeerId }) {
+                    recentPeers.append(ReactionsMessageAttribute.RecentPeer(value: customReaction, isLarge: false, isUnseen: false, isMy: true, peerId: accountPeerId))
+                }
+            }
+            if !reactions.isEmpty {
+                baseResult = ReactionsMessageAttribute(
+                    canViewList: baseResult?.canViewList ?? false,
+                    isTags: baseResult?.isTags ?? isTags,
+                    reactions: reactions,
+                    recentPeers: recentPeers,
+                    topPeers: baseResult?.topPeers ?? []
+                )
+            }
+        }
+        if settings.customStarsBalanceEnabled && ghostLocal.paidStarsCount > 0 {
+            var reactions = baseResult?.reactions ?? []
+            var updatedCount: Int32 = ghostLocal.paidStarsCount
+            if let index = reactions.firstIndex(where: { $0.value == .stars }) {
+                updatedCount += reactions[index].count
+                reactions.remove(at: index)
+            }
+            var topPeers = baseResult?.topPeers ?? []
+            if let index = topPeers.firstIndex(where: { $0.isMy }) {
+                topPeers[index].count += ghostLocal.paidStarsCount
+            } else {
+                let isAnonymous: Bool
+                let topPeerId: PeerId?
+                switch ghostLocal.paidStarsPrivacy {
+                case .anonymous:
+                    isAnonymous = true
+                    topPeerId = ghostLocal.accountPeerId
+                case .default:
+                    isAnonymous = false
+                    topPeerId = ghostLocal.accountPeerId
+                case let .peer(peerId):
+                    isAnonymous = false
+                    topPeerId = peerId
+                }
+                topPeers.append(ReactionsMessageAttribute.TopPeer(peerId: topPeerId, count: ghostLocal.paidStarsCount, isTop: false, isMy: true, isAnonymous: isAnonymous))
+            }
+            reactions.insert(MessageReaction(value: .stars, count: updatedCount, chosenOrder: -1), at: 0)
+            baseResult = ReactionsMessageAttribute(
+                canViewList: baseResult?.canViewList ?? false,
+                isTags: baseResult?.isTags ?? isTags,
+                reactions: reactions,
+                recentPeers: baseResult?.recentPeers ?? [],
+                topPeers: topPeers
+            )
+        }
+    }
+    
+    let result = baseResult
     
     if let pendingStars {
         if let result {

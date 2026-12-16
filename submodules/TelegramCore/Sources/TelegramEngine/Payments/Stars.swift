@@ -569,6 +569,8 @@ private final class StarsContextImpl {
     private let disposable = MetaDisposable()
     private var updateDisposable: Disposable?
     private var launcherSettingsDisposable: Disposable?
+    private var localTransactionsPeersDisposable: Disposable?
+    private var localTransactionPeers: [PeerId: EnginePeer] = [:]
     
     init(account: Account, ton: Bool) {
         assert(Queue.mainQueue().isCurrent())
@@ -592,17 +594,39 @@ private final class StarsContextImpl {
         })
 
         if !ton {
-            let starsOverrideSignal: Signal<(Bool, Int64), NoError> = CustomLauncherSettings.shared.signal
-            |> map { (state: CustomLauncherSettingsState) -> (Bool, Int64) in
-                return (state.customStarsBalanceEnabled, state.customStarsBalance)
-            }
-            |> distinctUntilChanged { (lhs: (Bool, Int64), rhs: (Bool, Int64)) -> Bool in
-                return lhs.0 == rhs.0 && lhs.1 == rhs.1
-            }
+            let starsOverrideSignal: Signal<(Bool, Int64, [GhostLocalStarTransaction]), NoError> = combineLatest(
+                CustomLauncherSettings.shared.signal |> map(\.customStarsBalanceEnabled) |> distinctUntilChanged,
+                GhostAccountStore.shared.starsBalanceSignal(for: account.peerId),
+                GhostAccountStore.shared.starsTransactionsSignal(for: account.peerId)
+            )
             |> deliverOnMainQueue
-            self.launcherSettingsDisposable = starsOverrideSignal.startStrict(next: { [weak self] (_: (Bool, Int64)) in
+            self.launcherSettingsDisposable = starsOverrideSignal.startStrict(next: { [weak self] (_, _, localTransactions) in
                 guard let self else {
                     return
+                }
+                let missingPeerIds = Set(localTransactions.map { PeerId($0.peerId) }).filter { self.localTransactionPeers[$0] == nil }
+                if !missingPeerIds.isEmpty {
+                    self.localTransactionsPeersDisposable?.dispose()
+                    self.localTransactionsPeersDisposable = (self.account.postbox.transaction { transaction -> [PeerId: EnginePeer] in
+                        var resolved: [PeerId: EnginePeer] = [:]
+                        for peerId in missingPeerIds {
+                            if let peer = transaction.getPeer(peerId) {
+                                resolved[peerId] = EnginePeer(peer)
+                            }
+                        }
+                        return resolved
+                    }
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] resolved in
+                        guard let self else {
+                            return
+                        }
+                        for (k, v) in resolved {
+                            self.localTransactionPeers[k] = v
+                        }
+                        if let realState = self.realState {
+                            self.updateState(realState)
+                        }
+                    })
                 }
                 if let realState = self.realState {
                     self.updateState(realState)
@@ -616,6 +640,7 @@ private final class StarsContextImpl {
         self.disposable.dispose()
         self.updateDisposable?.dispose()
         self.launcherSettingsDisposable?.dispose()
+        self.localTransactionsPeersDisposable?.dispose()
     }
     
     private var previousLoadTimestamp: Double?
@@ -663,17 +688,66 @@ private final class StarsContextImpl {
         self.updateState(StarsContext.State(flags: [], balance: balance, subscriptions: state.subscriptions, canLoadMoreSubscriptions: state.canLoadMoreSubscriptions, transactions: transactions ?? state.transactions, canLoadMoreTransactions: state.canLoadMoreTransactions, isLoading: state.isLoading))
     }
     
+    private func mappedLocalTransactions() -> [StarsContext.State.Transaction] {
+        return GhostAccountStore.shared.starsTransactions(for: self.account.peerId).map { item in
+            let targetPeerId = PeerId(item.peerId)
+            let txPeer: StarsContext.State.Transaction.Peer
+            if let resolved = self.localTransactionPeers[targetPeerId] {
+                txPeer = .peer(resolved)
+            } else {
+                txPeer = .unsupported
+            }
+            var flags: StarsContext.State.Transaction.Flags = []
+            switch item.kind {
+            case .gift, .starGift:
+                flags.insert(.isGift)
+            case .reaction:
+                flags.insert(.isReaction)
+            }
+            let paidMessageId: MessageId? = item.messageId.map { MessageId(peerId: targetPeerId, namespace: Namespaces.Message.Cloud, id: $0) }
+            return StarsContext.State.Transaction(
+                flags: flags,
+                id: item.id,
+                count: CurrencyAmount(amount: StarsAmount(value: item.count, nanos: 0), currency: .stars),
+                date: item.date,
+                peer: txPeer,
+                title: item.title,
+                description: nil,
+                photo: nil,
+                transactionDate: nil,
+                transactionUrl: nil,
+                paidMessageId: paidMessageId,
+                giveawayMessageId: nil,
+                media: [],
+                subscriptionPeriod: nil,
+                starGift: nil,
+                floodskipNumber: nil,
+                starrefCommissionPermille: nil,
+                starrefPeerId: nil,
+                starrefAmount: nil,
+                paidMessageCount: nil,
+                premiumGiftMonths: nil,
+                adsProceedsFromDate: nil,
+                adsProceedsToDate: nil
+            )
+        }
+    }
+
     private func updateState(_ state: StarsContext.State) {
         self.realState = state
         let effectiveState: StarsContext.State
         let launcherSettings = CustomLauncherSettings.shared.current
         if !self.ton && launcherSettings.customStarsBalanceEnabled {
+            let localTxs = self.mappedLocalTransactions()
+            let existingIds = Set(state.transactions.map(\.id))
+            let mergedTxs = (localTxs.filter { !existingIds.contains($0.id) } + state.transactions).sorted(by: { $0.date > $1.date })
+            let balanceValue = GhostAccountStore.shared.starsBalance(for: self.account.peerId)
             effectiveState = StarsContext.State(
                 flags: state.flags,
-                balance: StarsAmount(value: max(0, launcherSettings.customStarsBalance), nanos: 0),
+                balance: StarsAmount(value: max(0, balanceValue), nanos: 0),
                 subscriptions: state.subscriptions,
                 canLoadMoreSubscriptions: state.canLoadMoreSubscriptions,
-                transactions: state.transactions,
+                transactions: mergedTxs,
                 canLoadMoreTransactions: state.canLoadMoreTransactions,
                 isLoading: state.isLoading
             )
@@ -1352,7 +1426,66 @@ private final class StarsTransactionsContextImpl {
             self.nextOffset = status.nextTransactionsOffset
             
             var updatedState = self._state
-            updatedState.transactions = nextOffset.isEmpty ? status.transactions : updatedState.transactions + status.transactions
+            var mergedTransactions = nextOffset.isEmpty ? status.transactions : updatedState.transactions + status.transactions
+            if nextOffset.isEmpty && !self.ton && CustomLauncherSettings.shared.current.customStarsBalanceEnabled {
+                let localItems = GhostAccountStore.shared.starsTransactions(for: self.account.peerId)
+                if !localItems.isEmpty {
+                    let existingIds = Set(mergedTransactions.map(\.id))
+                    let filteredLocal = localItems.filter { item in
+                        if existingIds.contains(item.id) {
+                            return false
+                        }
+                        switch self.mode {
+                        case .all:
+                            return true
+                        case .incoming:
+                            return item.count > 0
+                        case .outgoing:
+                            return item.count < 0
+                        }
+                    }
+                    if !filteredLocal.isEmpty {
+                        let mappedLocal: [StarsContext.State.Transaction] = filteredLocal.map { item in
+                            let targetPeerId = PeerId(item.peerId)
+                            var flags: StarsContext.State.Transaction.Flags = []
+                            switch item.kind {
+                            case .gift, .starGift:
+                                flags.insert(.isGift)
+                            case .reaction:
+                                flags.insert(.isReaction)
+                            }
+                            let paidMessageId: MessageId? = item.messageId.map { MessageId(peerId: targetPeerId, namespace: Namespaces.Message.Cloud, id: $0) }
+                            return StarsContext.State.Transaction(
+                                flags: flags,
+                                id: item.id,
+                                count: CurrencyAmount(amount: StarsAmount(value: item.count, nanos: 0), currency: .stars),
+                                date: item.date,
+                                peer: .unsupported,
+                                title: item.title,
+                                description: nil,
+                                photo: nil,
+                                transactionDate: nil,
+                                transactionUrl: nil,
+                                paidMessageId: paidMessageId,
+                                giveawayMessageId: nil,
+                                media: [],
+                                subscriptionPeriod: nil,
+                                starGift: nil,
+                                floodskipNumber: nil,
+                                starrefCommissionPermille: nil,
+                                starrefPeerId: nil,
+                                starrefAmount: nil,
+                                paidMessageCount: nil,
+                                premiumGiftMonths: nil,
+                                adsProceedsFromDate: nil,
+                                adsProceedsToDate: nil
+                            )
+                        }
+                        mergedTransactions = (mappedLocal + mergedTransactions).sorted(by: { $0.date > $1.date })
+                    }
+                }
+            }
+            updatedState.transactions = mergedTransactions
             updatedState.isLoading = false
             updatedState.canLoadMore = self.nextOffset != nil
             self.updateState(updatedState)
