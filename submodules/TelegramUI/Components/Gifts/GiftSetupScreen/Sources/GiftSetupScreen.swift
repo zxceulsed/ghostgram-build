@@ -503,6 +503,76 @@ private final class GiftSetupScreenComponent: Component {
             }
             let entities = generateChatInputTextEntities(textInputText)
             
+            if (CustomLauncherSettings.shared.current.visualGiftSending || CustomLauncherSettings.shared.current.customStarsBalanceEnabled),
+               case let .premium(product) = component.subject,
+               let option = product.starsGiftOption {
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                let finalPrice = option.amount
+                if CustomLauncherSettings.shared.current.customStarsBalanceEnabled {
+                    let currentBalance = GhostAccountStore.shared.starsBalance(for: context.account.peerId)
+                    if currentBalance < finalPrice {
+                        let alertController = textAlertController(
+                            context: context,
+                            title: nil,
+                            text: "\(presentationData.strings.Stars_Purchase_Balance) \(currentBalance) / \(finalPrice)",
+                            actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+                        )
+                        environment.controller()?.present(alertController, in: .window(.root))
+                        return
+                    }
+                    let _ = GhostAccountStore.shared.deductStars(finalPrice, for: context.account.peerId)
+                    GhostAccountStore.shared.addStarTransaction(
+                        GhostLocalStarTransaction(peerId: peerId.toInt64(), count: -finalPrice, kind: .gift),
+                        for: context.account.peerId
+                    )
+                    GhostAccountStore.shared.addStarRatingSpent(finalPrice, for: context.account.peerId)
+                }
+
+                let giftText = textInputText.string.isEmpty ? nil : textInputText.string
+                self.inProgress = true
+                self.state?.updated()
+                let completion = component.completion
+
+                let _ = (context.engine.payments.sendLocalGiftPremiumMessage(
+                    peerId: peerId,
+                    months: option.months,
+                    currency: option.currency,
+                    amount: option.amount,
+                    text: giftText,
+                    entities: giftText != nil ? entities : nil
+                )
+                |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
+                    guard let self else {
+                        completion?()
+                        return
+                    }
+                    self.inProgress = false
+                    self.state?.updated()
+                    if let controller = self.environment?.controller(), let navigationController = controller.navigationController as? NavigationController {
+                        var controllers = navigationController.viewControllers
+                        controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) && !($0 is PeerInfoScreen) && !($0 is ContactSelectionController) }
+                        var foundController = false
+                        for existingController in controllers.reversed() {
+                            if let chatController = existingController as? ChatController, case .peer(id: peerId) = chatController.chatLocation {
+                                chatController.hintPlayNextOutgoingGift()
+                                foundController = true
+                                break
+                            }
+                        }
+                        if !foundController {
+                            let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peerId), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
+                            chatController.hintPlayNextOutgoingGift()
+                            controllers.append(chatController)
+                        }
+                        navigationController.setViewControllers(controllers, animated: true)
+                    } else {
+                        self.environment?.controller()?.dismiss()
+                    }
+                    completion?()
+                })
+                return
+            }
+
             if CustomLauncherSettings.shared.current.visualGiftSending, case let .starGift(genericGift, _) = component.subject {
                 // Visual-only send: nothing is charged or sent to Telegram; the gift appears in the recipient's profile on this device.
                 let visualPresentationData = context.sharedContext.currentPresentationData.with { $0 }

@@ -1934,12 +1934,15 @@ final class GiftOptionsScreenComponent: Component {
                 }
                 if peerId != context.account.peerId {
                     if availableProducts.isEmpty {
+                        let starsEnabled = CustomLauncherSettings.shared.current.customStarsBalanceEnabled
                         var premiumProducts: [PremiumGiftProduct] = []
                         for option in premiumOptions {
                             if option.currency == "XTR" {
                                 continue
                             }
+                            let fallbackStarsAmount: Int64 = option.months == 3 ? 1000 : (option.months == 6 ? 1500 : (option.months == 12 ? 2500 : Int64(option.months) * 250))
                             let starsGiftOption = premiumOptions.first(where: { $0.currency == "XTR" && $0.months == option.months })
+                                ?? (starsEnabled ? CachedPremiumGiftOption(months: option.months, currency: "XTR", amount: fallbackStarsAmount, botUrl: "", storeProductId: nil) : nil)
                             premiumProducts.append(
                                 PremiumGiftProduct(
                                     giftOption: CachedPremiumGiftOption(

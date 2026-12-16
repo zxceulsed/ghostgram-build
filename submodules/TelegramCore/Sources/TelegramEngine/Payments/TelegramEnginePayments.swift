@@ -334,6 +334,49 @@ public extension TelegramEngine {
                 let _ = transaction.addMessages([localMessage], location: .Random)
             }
         }
+
+        public func sendLocalGiftPremiumMessage(
+            peerId: EnginePeer.Id,
+            months: Int32,
+            currency: String,
+            amount: Int64,
+            text: String?,
+            entities: [MessageTextEntity]?
+        ) -> Signal<Void, NoError> {
+            let accountPeerId = self.account.peerId
+            let timestamp = Int32(Date().timeIntervalSince1970)
+            let localMessage = StoreMessage(
+                peerId: peerId,
+                namespace: Namespaces.Message.Local,
+                customStableId: nil,
+                globallyUniqueId: nil,
+                groupingKey: nil,
+                threadId: nil,
+                timestamp: timestamp,
+                flags: [],
+                tags: [],
+                globalTags: [],
+                localTags: [],
+                forwardInfo: nil,
+                authorId: accountPeerId,
+                text: "",
+                attributes: [],
+                media: [
+                    TelegramMediaAction(action: .giftPremium(
+                        currency: currency,
+                        amount: amount,
+                        days: months * 30,
+                        cryptoCurrency: nil,
+                        cryptoAmount: nil,
+                        text: text,
+                        entities: entities
+                    ))
+                ]
+            )
+            return self.account.postbox.transaction { transaction -> Void in
+                let _ = transaction.addMessages([localMessage], location: .Random)
+            }
+        }
     }
 }
 
