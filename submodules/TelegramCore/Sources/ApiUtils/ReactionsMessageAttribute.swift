@@ -215,7 +215,7 @@ public func mergedMessageReactions(attributes: [MessageAttribute], isTags: Bool)
         if settings.customPremiumEnabled && !ghostLocal.customReactions.isEmpty {
             var reactions = baseResult?.reactions ?? []
             var recentPeers = baseResult?.recentPeers ?? []
-            var nextChosenOrder: Int32 = (reactions.compactMap(\.chosenOrder).max() ?? -1) + 1
+            var nextChosenOrder: Int = (reactions.compactMap(\.chosenOrder).max() ?? -1) + 1
             for customReaction in ghostLocal.customReactions {
                 if let idx = reactions.firstIndex(where: { $0.value == customReaction }) {
                     if reactions[idx].chosenOrder == nil {
@@ -227,7 +227,7 @@ public func mergedMessageReactions(attributes: [MessageAttribute], isTags: Bool)
                     nextChosenOrder += 1
                 }
                 if let accountPeerId = ghostLocal.accountPeerId, !recentPeers.contains(where: { $0.value == customReaction && $0.peerId == accountPeerId }) {
-                    recentPeers.append(ReactionsMessageAttribute.RecentPeer(value: customReaction, isLarge: false, isUnseen: false, isMy: true, peerId: accountPeerId))
+                    recentPeers.append(ReactionsMessageAttribute.RecentPeer(value: customReaction, isLarge: false, isUnseen: false, isMy: true, peerId: accountPeerId, timestamp: nil))
                 }
             }
             if !reactions.isEmpty {

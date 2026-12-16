@@ -1615,25 +1615,6 @@ extension StoreMessage {
                 }
                 
                 let resolvedMessageId = MessageId(peerId: peerId, namespace: namespace, id: id)
-                let savedCustomEmojis = GhostAccountStore.shared.customEmojiEntities(accountPeerId: accountPeerId, messageId: resolvedMessageId)
-                if !savedCustomEmojis.isEmpty {
-                    var existingEntities = entitiesAttribute?.entities ?? []
-                    for saved in savedCustomEmojis {
-                        let range = saved.lowerBound ..< saved.upperBound
-                        let alreadyPresent = existingEntities.contains { entity in
-                            if case let .CustomEmoji(_, fileId) = entity.type {
-                                return entity.range == range && fileId == saved.fileId
-                            }
-                            return false
-                        }
-                        if !alreadyPresent {
-                            existingEntities.append(MessageTextEntity(range: range, type: .CustomEmoji(stickerPack: nil, fileId: saved.fileId)))
-                        }
-                    }
-                    attributes = attributes.filter { !($0 is TextEntitiesMessageAttribute) }
-                    attributes.append(TextEntitiesMessageAttribute(entities: existingEntities))
-                }
-                
                 let savedStarReaction = GhostAccountStore.shared.starReaction(accountPeerId: accountPeerId, messageId: resolvedMessageId)
                 let savedCustomReactions = GhostAccountStore.shared.customEmojiReactions(accountPeerId: accountPeerId, messageId: resolvedMessageId)
                 if savedStarReaction != nil || !savedCustomReactions.isEmpty {

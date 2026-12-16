@@ -306,6 +306,10 @@ public extension TelegramEngine {
             let localMessage = StoreMessage(
                 peerId: peerId,
                 namespace: Namespaces.Message.Local,
+                customStableId: nil,
+                globallyUniqueId: nil,
+                groupingKey: nil,
+                threadId: nil,
                 timestamp: timestamp,
                 flags: [],
                 tags: [],
