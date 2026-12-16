@@ -1038,7 +1038,7 @@ public final class PeerSelectionScreen: ViewControllerComponentContainer {
     
     public static func initialData(context: AccountContext, channels: [TelegramAdminedPublicChannel]?) -> Signal<InitialData, NoError> {
         if let overrideChannel = GhostAccountStore.shared.personalChannel(for: context.account.peerId) {
-            return .single(InitialData(channelId: PeerId(overrideChannel.channelPeerId), channels: channels, mode: .personalChannel))
+            return .single(InitialData(channelId: EnginePeer.Id(overrideChannel.channelPeerId), channels: channels, mode: .personalChannel))
         }
         return context.engine.data.get(
             TelegramEngine.EngineData.Item.Peer.PersonalChannel(id: context.account.peerId)
