@@ -774,7 +774,7 @@ private func peerInfoPersonalOrLinkedChannel(context: AccountContext, peerId: En
                 )
                 |> map { serverValue, overrideValue -> TelegramEngine.EngineData.Item.Peer.PersonalChannel.Result in
                     if let overrideValue {
-                        return .known(TelegramPersonalChannel(peerId: PeerId(overrideValue.channelPeerId), subscriberCount: nil, topMessageId: nil))
+                        return .known(TelegramPersonalChannel(peerId: EnginePeer.Id(overrideValue.channelPeerId), subscriberCount: nil, topMessageId: nil))
                     }
                     return serverValue
                 }
