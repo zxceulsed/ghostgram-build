@@ -90,7 +90,7 @@ final class ProfileHeaderTapHandler: ProfileActionHandler {
             return
         }
         let cachedUserData = environment.data?.cachedData as? CachedUserData
-        let customRating = CustomLauncherSettings.shared.customStarRating(for: peer.id, accountPeerId: environment.context.account.peerId, serverRating: (data?.cachedData as? CachedUserData)?.starRating)
+        let customRating = CustomLauncherSettings.shared.customStarRating(for: peer.id, accountPeerId: environment.context.account.peerId, serverRating: cachedUserData?.starRating)
         guard let starRating = customRating ?? cachedUserData?.starRating else {
             return
         }
