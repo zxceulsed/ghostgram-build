@@ -735,33 +735,7 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
                 )
                 GhostAccountStore.shared.addStarRatingSpent(count, for: accountPeerId)
 
-                let timestamp = Int32(Date().timeIntervalSince1970)
-                let localMessage = StoreMessage(
-                    peerId: peerId,
-                    namespace: Namespaces.Message.Local,
-                    timestamp: timestamp,
-                    flags: [],
-                    tags: [],
-                    globalTags: [],
-                    localTags: [],
-                    forwardInfo: nil,
-                    authorId: accountPeerId,
-                    text: "",
-                    attributes: [],
-                    media: [
-                        TelegramMediaAction(action: .giftStars(
-                            currency: "XTR",
-                            amount: count,
-                            count: count,
-                            cryptoCurrency: nil,
-                            cryptoAmount: nil,
-                            transactionId: nil
-                        ))
-                    ]
-                )
-                let _ = (self.context.account.postbox.transaction { transaction -> Void in
-                    let _ = transaction.addMessages([localMessage], location: .Random)
-                }
+                let _ = (self.context.engine.payments.sendLocalGiftStarsMessage(peerId: peerId, count: count)
                 |> deliverOnMainQueue).startStandalone(next: { [weak self] in
                     guard let self else {
                         return

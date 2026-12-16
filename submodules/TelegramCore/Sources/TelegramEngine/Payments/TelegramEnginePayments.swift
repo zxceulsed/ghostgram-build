@@ -299,6 +299,37 @@ public extension TelegramEngine {
         public func getStarGiftUpgradeAttributes(giftId: Int64) -> Signal<[StarGift.UniqueGift.Attribute]?, NoError> {
             return _internal_getStarGiftUpgradeAttributes(account: self.account, giftId: giftId)
         }
+
+        public func sendLocalGiftStarsMessage(peerId: EnginePeer.Id, count: Int64) -> Signal<Void, NoError> {
+            let accountPeerId = self.account.peerId
+            let timestamp = Int32(Date().timeIntervalSince1970)
+            let localMessage = StoreMessage(
+                peerId: peerId,
+                namespace: Namespaces.Message.Local,
+                timestamp: timestamp,
+                flags: [],
+                tags: [],
+                globalTags: [],
+                localTags: [],
+                forwardInfo: nil,
+                authorId: accountPeerId,
+                text: "",
+                attributes: [],
+                media: [
+                    TelegramMediaAction(action: .giftStars(
+                        currency: "XTR",
+                        amount: count,
+                        count: count,
+                        cryptoCurrency: nil,
+                        cryptoAmount: nil,
+                        transactionId: nil
+                    ))
+                ]
+            )
+            return self.account.postbox.transaction { transaction -> Void in
+                let _ = transaction.addMessages([localMessage], location: .Random)
+            }
+        }
     }
 }
 
