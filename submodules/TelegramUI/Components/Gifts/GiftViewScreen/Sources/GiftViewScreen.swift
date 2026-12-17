@@ -1303,7 +1303,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             controller.push(introController)
         }
         
-        private func isLocalVisualUniqueGift(_ gift: StarGift.UniqueGift, arguments: Subject.Arguments) -> Bool {
+        private func isLocalVisualUniqueGift(_ gift: StarGift.UniqueGift, arguments: GiftViewScreen.Subject.Arguments) -> Bool {
             guard arguments.reference == nil else {
                 return false
             }
@@ -1326,7 +1326,7 @@ private final class GiftViewSheetContent: CombinedComponent {
         }
 
         func openDropOriginalDetails() {
-            guard let arguments = self.subject.arguments, let controller = self.getController(), let gift = arguments.gift, case let .unique(uniqueGift) = gift else {
+            guard let arguments = self.subject.arguments, let controller = self.getController(), case let .unique(uniqueGift) = arguments.gift else {
                 return
             }
             if self.isLocalVisualUniqueGift(uniqueGift, arguments: arguments) {
