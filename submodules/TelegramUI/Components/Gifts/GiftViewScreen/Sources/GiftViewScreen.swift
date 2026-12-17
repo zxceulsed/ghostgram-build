@@ -1102,6 +1102,9 @@ private final class GiftViewSheetContent: CombinedComponent {
                 |> deliverOnMainQueue).startStandalone(completed: {
                     profileGiftsContext?.reload()
                 })
+            } else if case let .unique(gift) = arguments.gift, arguments.reference == nil, GiftWardrobeStorage.shared.containsAny(slug: gift.slug, for: arguments.peerId ?? self.context.account.peerId) {
+                let targetPeerId = arguments.peerId ?? self.context.account.peerId
+                GiftWardrobeStorage.shared.setHidden(slug: gift.slug, for: targetPeerId, isHidden: !added)
             } else {
                 guard let reference = arguments.reference else {
                     return
@@ -1300,8 +1303,37 @@ private final class GiftViewSheetContent: CombinedComponent {
             controller.push(introController)
         }
         
+        private func isLocalVisualUniqueGift(_ gift: StarGift.UniqueGift, arguments: Subject.Arguments) -> Bool {
+            guard arguments.reference == nil else {
+                return false
+            }
+            let targetPeerId = arguments.peerId ?? self.context.account.peerId
+            return GiftWardrobeStorage.shared.containsAny(slug: gift.slug, for: targetPeerId)
+        }
+
+        private func presentLocalVisualActionBlocked() {
+            guard let controller = self.getController() as? GiftViewScreen else {
+                return
+            }
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            let alertController = textAlertController(
+                context: self.context,
+                title: nil,
+                text: "Это локальный визуальный NFT. Серверные операции (передача, перепродажа, сброс оригинальных деталей) заблокированы.",
+                actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+            )
+            controller.present(alertController, in: .window(.root))
+        }
+
         func openDropOriginalDetails() {
-            guard let controller = self.getController(), let gift = self.subject.arguments?.gift, case let .unique(uniqueGift) = gift, let price = self.subject.arguments?.dropOriginalDetailsStars else {
+            guard let arguments = self.subject.arguments, let controller = self.getController(), let gift = arguments.gift, case let .unique(uniqueGift) = gift else {
+                return
+            }
+            if self.isLocalVisualUniqueGift(uniqueGift, arguments: arguments) {
+                self.presentLocalVisualActionBlocked()
+                return
+            }
+            guard let price = arguments.dropOriginalDetailsStars else {
                 return
             }
             let removeInfoController = giftRemoveInfoAlertController(
@@ -1929,6 +1961,11 @@ private final class GiftViewSheetContent: CombinedComponent {
         }
         
         func transferGift() {
+            if let arguments = self.subject.arguments, case let .unique(gift) = arguments.gift, self.isLocalVisualUniqueGift(gift, arguments: arguments) {
+                (self.getController() as? GiftViewScreen)?.dismissAllTooltips()
+                self.presentLocalVisualActionBlocked()
+                return
+            }
             // A listed lot is unlisted first: a fixed sale holds the NFT in its contract, and `isMyWalletGift` counts
             // such a lot as the wallet's own, so this is checked before the wallet's transfer.
             if let arguments = self.subject.arguments, case let .unique(gift) = arguments.gift, self.isMyListedOnchainSale(gift) {
@@ -2011,6 +2048,11 @@ private final class GiftViewSheetContent: CombinedComponent {
         
         func resellGift(update: Bool = false) {
             guard let arguments = self.subject.arguments, case let .unique(gift) = arguments.gift, let controller = self.getController() as? GiftViewScreen else {
+                return
+            }
+            if self.isLocalVisualUniqueGift(gift, arguments: arguments) {
+                controller.dismissAllTooltips()
+                self.presentLocalVisualActionBlocked()
                 return
             }
             
@@ -2545,6 +2587,61 @@ private final class GiftViewSheetContent: CombinedComponent {
                             }
                         })
                     })))
+                } else if self.isLocalVisualUniqueGift(gift, arguments: arguments) {
+                    let ownerPeerId = arguments.peerId ?? self.context.account.peerId
+                    let pinnedToTop = arguments.pinnedToTop ?? false
+                    items.append(.action(ContextMenuActionItem(text: pinnedToTop ? strings.PeerInfo_Gifts_Context_Unpin : strings.PeerInfo_Gifts_Context_Pin, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: pinnedToTop ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor) }, action: { [weak self, weak controller] c, _ in
+                        c?.dismiss(completion: { [weak self, weak controller] in
+                            GiftWardrobeStorage.shared.togglePinned(slug: gift.slug, for: ownerPeerId)
+                            if pinnedToTop {
+                                let toastText = strings.PeerInfo_Gifts_ToastUnpinned_Text
+                                controller?.present(UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_toastunpin", scale: 0.06, colors: [:], title: nil, text: toastText, customUndoText: nil, timeout: 5), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                                if let self, case let .profileGift(peerId, profileGift) = self.subject {
+                                    self.subject = .profileGift(peerId, profileGift.withPinnedToTop(false))
+                                }
+                            } else {
+                                controller?.dismissAnimated()
+                            }
+                        })
+                    })))
+                    let isCurrentlyHidden = GiftWardrobeStorage.shared.isHidden(slug: gift.slug, for: ownerPeerId)
+                    items.append(.action(ContextMenuActionItem(text: isCurrentlyHidden ? strings.Gift_View_Context_ShowOnProfile : strings.Gift_View_Context_HideFromProfile, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: isCurrentlyHidden ? "Peer Info/ShowIcon" : "Peer Info/HideIcon"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak controller] c, _ in
+                        c?.dismiss(completion: {
+                            GiftWardrobeStorage.shared.setHidden(slug: gift.slug, for: ownerPeerId, isHidden: !isCurrentlyHidden)
+                            controller?.dismissAnimated()
+                        })
+                    })))
+                }
+
+                if CustomLauncherSettings.shared.current.visualMarketplaceEnabled,
+                   let resellAmounts = arguments.resellAmounts, !resellAmounts.isEmpty {
+                    items.append(.action(ContextMenuActionItem(text: "Подарить другу (Визуально)", icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak self, weak controller] c, _ in
+                        c?.dismiss(completion: nil)
+                        guard let self, let controller else {
+                            return
+                        }
+                        let contactController = self.context.sharedContext.makeContactSelectionController(ContactSelectionControllerParams(
+                            context: self.context,
+                            mode: .generic,
+                            title: { $0.Gift_Options_Title }
+                        ))
+                        let _ = (contactController.result
+                        |> take(1)
+                        |> deliverOnMainQueue).start(next: { [weak self, weak contactController] result in
+                            contactController?.dismiss()
+                            guard let self, let (peers, _, _, _, _, _) = result, case let .peer(peer, _, _) = peers.first else {
+                                return
+                            }
+                            self.recipientPeerId = peer.id
+                            self.recipientPeerIdPromise.set(peer.id)
+                            self.commitBuy()
+                        })
+                        controller.push(contactController)
+                    })))
                 }
                                 
                 if case let .unique(gift) = arguments.gift, let resellAmount = gift.resellAmounts?.first, resellAmount.amount.value > 0 {
@@ -2728,6 +2825,51 @@ private final class GiftViewSheetContent: CombinedComponent {
             self.inWearPreview = false
             self.updated(transition: .spring(duration: 0.4))
             
+            if let arguments = self.subject.arguments, self.isLocalVisualUniqueGift(uniqueGift, arguments: arguments) {
+                var modelFileId: Int64?
+                var patternFileId: Int64?
+                var innerColor: Int32 = 0
+                var outerColor: Int32 = 0
+                var patternColor: Int32 = 0
+                var textColor: Int32 = 0
+                for attr in uniqueGift.attributes {
+                    switch attr {
+                    case let .model(_, file, _, _):
+                        modelFileId = file.fileId.id
+                    case let .pattern(_, file, _):
+                        patternFileId = file.fileId.id
+                    case let .backdrop(_, _, inner, outer, pattern, text, _):
+                        innerColor = inner
+                        outerColor = outer
+                        patternColor = pattern
+                        textColor = text
+                    case .originalInfo:
+                        break
+                    }
+                }
+                if let fileId = modelFileId, let pFileId = patternFileId {
+                    let status = PeerEmojiStatus(
+                        content: .starGift(
+                            id: uniqueGift.id,
+                            fileId: fileId,
+                            title: uniqueGift.title,
+                            slug: uniqueGift.slug,
+                            patternFileId: pFileId,
+                            innerColor: innerColor,
+                            outerColor: outerColor,
+                            patternColor: patternColor,
+                            textColor: textColor
+                        ),
+                        expirationDate: nil
+                    )
+                    GhostAccountStore.shared.updatePremiumOverlay(for: self.context.account.peerId) { overlay in
+                        overlay.hasEmojiStatusOverride = true
+                        overlay.emojiStatus = status
+                    }
+                }
+                return
+            }
+            
             if let arguments = self.subject.arguments, let peerId = arguments.peerId, peerId.namespace == Namespaces.Peer.CloudChannel {
                 let _ = self.context.engine.peers.updatePeerStarGiftStatus(peerId: peerId, starGift: uniqueGift, expirationDate: nil).startStandalone()
             } else {
@@ -2741,6 +2883,14 @@ private final class GiftViewSheetContent: CombinedComponent {
             self.pendingTakeOff = true
             self.pendingWear = false
             self.updated(transition: .spring(duration: 0.4))
+            
+            if let arguments = self.subject.arguments, case let .unique(uniqueGift) = arguments.gift, self.isLocalVisualUniqueGift(uniqueGift, arguments: arguments) {
+                GhostAccountStore.shared.updatePremiumOverlay(for: self.context.account.peerId) { overlay in
+                    overlay.hasEmojiStatusOverride = false
+                    overlay.emojiStatus = nil
+                }
+                return
+            }
             
             if let arguments = self.subject.arguments, let peerId = arguments.peerId, peerId.namespace == Namespaces.Peer.CloudChannel {
                 let _ = self.context.engine.peers.updatePeerEmojiStatus(peerId: peerId, fileId: nil, expirationDate: nil).startStandalone()
@@ -2866,7 +3016,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 return
             }
             
-            guard self.buyForm != nil || uniqueGift.flags.contains(.isOnchainSale) else {
+            guard CustomLauncherSettings.shared.current.visualMarketplaceEnabled || self.buyForm != nil || uniqueGift.flags.contains(.isOnchainSale) else {
                 let alertController = textAlertController(
                     context: context,
                     title: nil,
@@ -2915,7 +3065,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         return
                     }
                     
-                    if uniqueGift.flags.contains(.isOnchainSale) {
+                    if uniqueGift.flags.contains(.isOnchainSale) && !CustomLauncherSettings.shared.current.visualMarketplaceEnabled {
                         // The purchase is only sent: the "purchase sent" toast already says the gift arrives once the
                         // network confirms it, so there is nothing to celebrate or navigate to yet.
                         controller.onchainPurchaseSent?(uniqueGift)
@@ -6486,7 +6636,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 }
                 buyString += "  \(currencySymbol) \(currencyAmount)"
                 
-                let buttonTitle = subject.arguments?.upgradeStars != nil ? strings.Gift_Upgrade_Confirm : buyString
+                let buttonTitle = subject.arguments?.upgradeStars != nil ? strings.Gift_Upgrade_Confirm : (CustomLauncherSettings.shared.current.visualMarketplaceEnabled ? "\(buyString) (Визуально)" : buyString)
                 let buttonAttributedString = NSMutableAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
                 
                 

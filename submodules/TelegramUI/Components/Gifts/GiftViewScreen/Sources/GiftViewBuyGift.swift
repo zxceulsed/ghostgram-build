@@ -24,6 +24,34 @@ public func buyStarGiftImpl(
     purchaseSentFromWallet: (() -> Void)? = nil,
     completion: @escaping () -> Void
 ) {
+    if CustomLauncherSettings.shared.current.visualMarketplaceEnabled {
+        GiftWardrobeStorage.shared.addMarketplaceNFT(
+            uniqueGift: uniqueGift,
+            targetPeerId: recipientPeerId,
+            senderPeerId: context.account.peerId,
+            text: message?.text,
+            entities: message?.entities,
+            nameHidden: message?.hideName ?? false
+        )
+        if recipientPeerId != context.account.peerId {
+            updateProgress(true)
+            let _ = (context.engine.payments.sendLocalGiftUniqueNFTMessage(
+                peerId: recipientPeerId,
+                uniqueGift: uniqueGift,
+                text: message?.text,
+                entities: message?.entities,
+                nameHidden: message?.hideName ?? false
+            )
+            |> deliverOnMainQueue).startStandalone(completed: {
+                updateProgress(false)
+                completion()
+            })
+        } else {
+            completion()
+        }
+        return
+    }
+
     if uniqueGift.flags.contains(.isOnchainSale) {
         // An on-chain lot cannot go through the resale invoice; it is paid from the user's wallet, and the gift goes
         // to the recipient's address.

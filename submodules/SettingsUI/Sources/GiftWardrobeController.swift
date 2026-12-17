@@ -21,6 +21,8 @@ private final class GiftWardrobeArguments {
     let copyFromMainProfile: () -> Void
     let updateEnabled: (Bool) -> Void
     let updateHideReal: (Bool) -> Void
+    let updateVisualMarketplace: (Bool) -> Void
+    let openHiddenGifts: () -> Void
     let openTargetProfileGifts: () -> Void
     let updateInputText: (String) -> Void
     let addBySlug: () -> Void
@@ -32,6 +34,8 @@ private final class GiftWardrobeArguments {
         copyFromMainProfile: @escaping () -> Void,
         updateEnabled: @escaping (Bool) -> Void,
         updateHideReal: @escaping (Bool) -> Void,
+        updateVisualMarketplace: @escaping (Bool) -> Void,
+        openHiddenGifts: @escaping () -> Void,
         openTargetProfileGifts: @escaping () -> Void,
         updateInputText: @escaping (String) -> Void,
         addBySlug: @escaping () -> Void,
@@ -42,6 +46,8 @@ private final class GiftWardrobeArguments {
         self.copyFromMainProfile = copyFromMainProfile
         self.updateEnabled = updateEnabled
         self.updateHideReal = updateHideReal
+        self.updateVisualMarketplace = updateVisualMarketplace
+        self.openHiddenGifts = openHiddenGifts
         self.openTargetProfileGifts = openTargetProfileGifts
         self.updateInputText = updateInputText
         self.addBySlug = addBySlug
@@ -66,6 +72,8 @@ private enum GiftWardrobeEntry: ItemListNodeEntry {
     case controlsHeader
     case enabled(Bool)
     case hideReal(Bool)
+    case visualMarketplace(Bool)
+    case hideSelectedGift(hiddenCount: Int, totalCount: Int)
     case openProfile(isSelf: Bool)
     case controlsFooter
 
@@ -84,7 +92,7 @@ private enum GiftWardrobeEntry: ItemListNodeEntry {
         switch self {
         case .targetHeader, .targetProfile, .copyFromMain, .targetFooter:
             return GiftWardrobeSection.target.rawValue
-        case .controlsHeader, .enabled, .hideReal, .openProfile, .controlsFooter:
+        case .controlsHeader, .enabled, .hideReal, .visualMarketplace, .hideSelectedGift, .openProfile, .controlsFooter:
             return GiftWardrobeSection.controls.rawValue
         case .addHeader, .slugInput, .addAction, .addFooter:
             return GiftWardrobeSection.add.rawValue
@@ -109,22 +117,26 @@ private enum GiftWardrobeEntry: ItemListNodeEntry {
             return 5
         case .hideReal:
             return 6
-        case .openProfile:
+        case .visualMarketplace:
             return 7
-        case .controlsFooter:
+        case .hideSelectedGift:
             return 8
-        case .addHeader:
+        case .openProfile:
             return 9
-        case .slugInput:
+        case .controlsFooter:
             return 10
-        case .addAction:
+        case .addHeader:
             return 11
-        case .addFooter:
+        case .slugInput:
             return 12
-        case .itemsHeader:
+        case .addAction:
             return 13
-        case .emptyPlaceholder:
+        case .addFooter:
             return 14
+        case .itemsHeader:
+            return 15
+        case .emptyPlaceholder:
+            return 16
         case let .giftItem(index, _):
             return 100 + Int32(index)
         case .clearAll:
@@ -162,6 +174,15 @@ private enum GiftWardrobeEntry: ItemListNodeEntry {
         case let .hideReal(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Скрыть настоящие подарки", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateHideReal(value)
+            })
+        case let .visualMarketplace(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Визуальные покупки и дарение в маркете NFT", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                arguments.updateVisualMarketplace(value)
+            })
+        case let .hideSelectedGift(hiddenCount, totalCount):
+            let label = hiddenCount > 0 ? "Скрыто: \(hiddenCount)" : "\(totalCount)"
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Скрыть выбранный подарок", label: label, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                arguments.openHiddenGifts()
             })
         case let .openProfile(isSelf):
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: isSelf ? "Открыть мой профиль (Подарки)" : "Открыть выбранный профиль (Подарки)", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
@@ -204,7 +225,7 @@ private enum GiftWardrobeEntry: ItemListNodeEntry {
             return ItemListTextItem(presentationData: presentationData, text: .plain("Гардероб пока пуст. Добавьте подарки по ссылке выше или из любого профиля."), sectionId: self.section)
         case let .giftItem(index, item):
             let title = "\(index + 1). \(item.uniqueGift.title) #\(item.uniqueGift.number)"
-            let label = item.pinnedToTop ? "Закреплён" : "В сетке"
+            let label = item.isHidden ? "Скрыт" : (item.pinnedToTop ? "Закреплён" : "В сетке")
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
                 arguments.selectItem(item)
             })
@@ -224,6 +245,8 @@ private func giftWardrobeEntries(
     targetTitle: String,
     isTargetSelf: Bool,
     hasMainWardrobe: Bool,
+    hiddenCount: Int,
+    totalFakeCount: Int,
     items: [WardrobeGiftItem]
 ) -> [GiftWardrobeEntry] {
     var entries: [GiftWardrobeEntry] = []
@@ -238,6 +261,8 @@ private func giftWardrobeEntries(
     entries.append(.controlsHeader)
     entries.append(.enabled(settings.giftWardrobeEnabled))
     entries.append(.hideReal(settings.giftWardrobeHideRealGifts))
+    entries.append(.visualMarketplace(settings.visualMarketplaceEnabled))
+    entries.append(.hideSelectedGift(hiddenCount: hiddenCount, totalCount: totalFakeCount))
     entries.append(.openProfile(isSelf: isTargetSelf))
     entries.append(.controlsFooter)
 
@@ -353,6 +378,12 @@ public func giftWardrobeController(context: AccountContext) -> ViewController {
         },
         updateHideReal: { value in
             CustomLauncherSettings.shared.update { $0.giftWardrobeHideRealGifts = value }
+        },
+        updateVisualMarketplace: { value in
+            CustomLauncherSettings.shared.update { $0.visualMarketplaceEnabled = value }
+        },
+        openHiddenGifts: {
+            pushControllerImpl?(hiddenFakeGiftsController(context: context))
         },
         openTargetProfileGifts: {
             let targetPeerId = GiftWardrobeStorage.shared.effectiveTargetPeerId(default: context.account.peerId)
@@ -576,15 +607,18 @@ public func giftWardrobeController(context: AccountContext) -> ViewController {
         CustomLauncherSettings.shared.signal,
         uiStateValue.get(),
         GiftWardrobeStorage.shared.signal,
+        VisualSentGiftStorage.shared.signal,
         GiftWardrobeStorage.shared.targetSignal
     )
     |> deliverOnMainQueue
-    |> map { presentationData, settingsState, uiState, wardrobeMap, selectedTarget -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, settingsState, uiState, wardrobeMap, _, selectedTarget -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let targetPeerId = selectedTarget?.peerId ?? context.account.peerId
         let isTargetSelf = targetPeerId == context.account.peerId
         let targetTitle = selectedTarget?.title ?? "Мой профиль"
         let wardrobeItems = wardrobeMap[targetPeerId.toInt64()] ?? []
         let hasMainWardrobe = !(wardrobeMap[context.account.peerId.toInt64()]?.isEmpty ?? true)
+        let allFake = GiftWardrobeStorage.shared.allFakeGifts(accountPeerId: context.account.peerId)
+        let hiddenCount = allFake.filter(\.isHidden).count
 
         let controllerState = ItemListControllerState(
             presentationData: ItemListPresentationData(presentationData),
@@ -601,6 +635,8 @@ public func giftWardrobeController(context: AccountContext) -> ViewController {
                 targetTitle: targetTitle,
                 isTargetSelf: isTargetSelf,
                 hasMainWardrobe: hasMainWardrobe,
+                hiddenCount: hiddenCount,
+                totalFakeCount: allFake.count,
                 items: wardrobeItems
             ),
             style: .blocks,

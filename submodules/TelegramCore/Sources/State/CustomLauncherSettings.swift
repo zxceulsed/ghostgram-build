@@ -22,6 +22,7 @@ public struct CustomLauncherSettingsState: Equatable {
     public var customStarRatingStars: Int64
     public var visualGiftSending: Bool
     public var customPremiumEnabled: Bool
+    public var visualMarketplaceEnabled: Bool
 
     public init(
         hideOnlineStatus: Bool = false,
@@ -42,7 +43,8 @@ public struct CustomLauncherSettingsState: Equatable {
         customStarRatingLevel: Int32 = 10,
         customStarRatingStars: Int64 = 10500,
         visualGiftSending: Bool = false,
-        customPremiumEnabled: Bool = false
+        customPremiumEnabled: Bool = false,
+        visualMarketplaceEnabled: Bool = false
     ) {
         self.hideOnlineStatus = hideOnlineStatus
         self.dontMarkRead = dontMarkRead
@@ -63,6 +65,7 @@ public struct CustomLauncherSettingsState: Equatable {
         self.customStarRatingStars = customStarRatingStars
         self.visualGiftSending = visualGiftSending
         self.customPremiumEnabled = customPremiumEnabled
+        self.visualMarketplaceEnabled = visualMarketplaceEnabled
     }
 
     @inline(__always)
@@ -88,6 +91,7 @@ public struct CustomLauncherSettingsState: Equatable {
         if (featuresMask & bits.giftWardrobe) == 0 {
             copy.giftWardrobeEnabled = false
             copy.giftWardrobeHideRealGifts = false
+            copy.visualMarketplaceEnabled = false
         }
         if (featuresMask & bits.customStars) == 0 {
             copy.customStarsBalanceEnabled = false
@@ -130,6 +134,7 @@ public final class CustomLauncherSettings {
         static let customStarRatingStars = "customLauncher.customStarRatingStars"
         static let visualGiftSending = "customLauncher.visualGiftSending"
         static let customPremiumEnabled = "customLauncher.customPremiumEnabled"
+        static let visualMarketplaceEnabled = "customLauncher.visualMarketplaceEnabled"
     }
 
     private let lock = NSLock()
@@ -166,7 +171,8 @@ public final class CustomLauncherSettings {
             customStarRatingLevel: savedRatingLevel,
             customStarRatingStars: savedRatingStars,
             visualGiftSending: defaults.bool(forKey: Keys.visualGiftSending),
-            customPremiumEnabled: defaults.bool(forKey: Keys.customPremiumEnabled)
+            customPremiumEnabled: defaults.bool(forKey: Keys.customPremiumEnabled),
+            visualMarketplaceEnabled: defaults.bool(forKey: Keys.visualMarketplaceEnabled)
         )
         self.state = initialState
         self.statePromise = ValuePromise(initialState, ignoreRepeated: true)
@@ -222,6 +228,7 @@ public final class CustomLauncherSettings {
             defaults.set(updated.customStarRatingStars, forKey: Keys.customStarRatingStars)
             defaults.set(updated.visualGiftSending, forKey: Keys.visualGiftSending)
             defaults.set(updated.customPremiumEnabled, forKey: Keys.customPremiumEnabled)
+            defaults.set(updated.visualMarketplaceEnabled, forKey: Keys.visualMarketplaceEnabled)
         }
         self.lock.unlock()
 
@@ -310,16 +317,136 @@ public final class CustomLauncherSettings {
 }
 
 public struct WardrobeGiftItem: Equatable, Codable {
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case slug
+        case uniqueGift
+        case pinnedToTop
+        case addedAt
+        case isHidden
+        case targetPeerId
+        case senderPeerId
+        case message
+        case entities
+        case nameHidden
+        case isMarketplacePurchase
+    }
+
+    public let id: String
     public let slug: String
     public var uniqueGift: StarGift.UniqueGift
     public var pinnedToTop: Bool
     public var addedAt: Int32
+    public var isHidden: Bool
+    public var targetPeerId: Int64?
+    public var senderPeerId: Int64?
+    public var message: String?
+    public var entities: [MessageTextEntity]?
+    public var nameHidden: Bool
+    public var isMarketplacePurchase: Bool
 
-    public init(uniqueGift: StarGift.UniqueGift, pinnedToTop: Bool = true, addedAt: Int32 = Int32(Date().timeIntervalSince1970)) {
+    public init(
+        id: String? = nil,
+        uniqueGift: StarGift.UniqueGift,
+        pinnedToTop: Bool = true,
+        addedAt: Int32 = Int32(Date().timeIntervalSince1970),
+        isHidden: Bool = false,
+        targetPeerId: Int64? = nil,
+        senderPeerId: Int64? = nil,
+        message: String? = nil,
+        entities: [MessageTextEntity]? = nil,
+        nameHidden: Bool = false,
+        isMarketplacePurchase: Bool = false
+    ) {
+        self.id = id ?? "wardrobe:\(targetPeerId.map { "\($0):" } ?? "")\(uniqueGift.slug.lowercased())"
         self.slug = uniqueGift.slug
         self.uniqueGift = uniqueGift
         self.pinnedToTop = pinnedToTop
         self.addedAt = addedAt
+        self.isHidden = isHidden
+        self.targetPeerId = targetPeerId
+        self.senderPeerId = senderPeerId
+        self.message = message
+        self.entities = entities
+        self.nameHidden = nameHidden
+        self.isMarketplacePurchase = isMarketplacePurchase
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let slug = try container.decode(String.self, forKey: .slug)
+        let targetPeerId = try container.decodeIfPresent(Int64.self, forKey: .targetPeerId)
+        self.slug = slug
+        self.uniqueGift = try container.decode(StarGift.UniqueGift.self, forKey: .uniqueGift)
+        self.pinnedToTop = try container.decodeIfPresent(Bool.self, forKey: .pinnedToTop) ?? true
+        self.addedAt = try container.decodeIfPresent(Int32.self, forKey: .addedAt) ?? Int32(Date().timeIntervalSince1970)
+        self.isHidden = try container.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
+        self.targetPeerId = targetPeerId
+        self.senderPeerId = try container.decodeIfPresent(Int64.self, forKey: .senderPeerId)
+        self.message = try container.decodeIfPresent(String.self, forKey: .message)
+        self.entities = try container.decodeIfPresent([MessageTextEntity].self, forKey: .entities)
+        self.nameHidden = try container.decodeIfPresent(Bool.self, forKey: .nameHidden) ?? false
+        self.isMarketplacePurchase = try container.decodeIfPresent(Bool.self, forKey: .isMarketplacePurchase) ?? false
+        self.id = try container.decodeIfPresent(String.self, forKey: .id) ?? "wardrobe:\(targetPeerId.map { "\($0):" } ?? "")\(slug.lowercased())"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(self.id, forKey: .id)
+        try container.encode(self.slug, forKey: .slug)
+        try container.encode(self.uniqueGift, forKey: .uniqueGift)
+        try container.encode(self.pinnedToTop, forKey: .pinnedToTop)
+        try container.encode(self.addedAt, forKey: .addedAt)
+        try container.encode(self.isHidden, forKey: .isHidden)
+        try container.encodeIfPresent(self.targetPeerId, forKey: .targetPeerId)
+        try container.encodeIfPresent(self.senderPeerId, forKey: .senderPeerId)
+        try container.encodeIfPresent(self.message, forKey: .message)
+        try container.encodeIfPresent(self.entities, forKey: .entities)
+        try container.encode(self.nameHidden, forKey: .nameHidden)
+        try container.encode(self.isMarketplacePurchase, forKey: .isMarketplacePurchase)
+    }
+}
+
+public struct GhostFakeGiftEntry: Equatable {
+    public let id: String
+    public let title: String
+    public let number: Int32?
+    public let previewFile: TelegramMediaFile?
+    public let targetPeerId: Int64
+    public let senderPeerId: Int64?
+    public let isHidden: Bool
+    public let isUnique: Bool
+    public let uniqueGift: StarGift.UniqueGift?
+    public let genericGift: StarGift.Gift?
+    public let date: Int32
+    public let pinnedToTop: Bool
+
+    public init(
+        id: String,
+        title: String,
+        number: Int32?,
+        previewFile: TelegramMediaFile?,
+        targetPeerId: Int64,
+        senderPeerId: Int64?,
+        isHidden: Bool,
+        isUnique: Bool,
+        uniqueGift: StarGift.UniqueGift?,
+        genericGift: StarGift.Gift?,
+        date: Int32,
+        pinnedToTop: Bool
+    ) {
+        self.id = id
+        self.title = title
+        self.number = number
+        self.previewFile = previewFile
+        self.targetPeerId = targetPeerId
+        self.senderPeerId = senderPeerId
+        self.isHidden = isHidden
+        self.isUnique = isUnique
+        self.uniqueGift = uniqueGift
+        self.genericGift = genericGift
+        self.date = date
+        self.pinnedToTop = pinnedToTop
     }
 }
 
@@ -406,18 +533,20 @@ public final class GiftWardrobeStorage {
         return value
     }
 
+    public func visibleFakeGifts(for peerId: PeerId) -> [WardrobeGiftItem] {
+        return self.items(for: peerId).filter { !$0.isHidden }
+    }
+
     public func hasItems(for peerId: PeerId) -> Bool {
-        guard (GhostLicenseManager.shared.activeFeaturesMask & GhostLicenseManager.FeatureBits.giftWardrobe) != 0 else {
-            return false
-        }
-        let key = peerId.toInt64()
-        self.lock.lock()
-        let result = !(self.itemsByPeer[key]?.isEmpty ?? true)
-        self.lock.unlock()
-        return result
+        return !self.visibleFakeGifts(for: peerId).isEmpty
     }
 
     public func contains(slug: String, for peerId: PeerId) -> Bool {
+        let lowercased = slug.lowercased()
+        return self.visibleFakeGifts(for: peerId).contains(where: { $0.slug.lowercased() == lowercased })
+    }
+
+    public func containsAny(slug: String, for peerId: PeerId) -> Bool {
         let lowercased = slug.lowercased()
         let key = peerId.toInt64()
         self.lock.lock()
@@ -426,15 +555,199 @@ public final class GiftWardrobeStorage {
         return found
     }
 
+    public func isHidden(slug: String, for peerId: PeerId) -> Bool {
+        let lowercased = slug.lowercased()
+        let key = peerId.toInt64()
+        self.lock.lock()
+        let found = (self.itemsByPeer[key] ?? []).first(where: { $0.slug.lowercased() == lowercased })?.isHidden ?? false
+        self.lock.unlock()
+        return found
+    }
+
+    public func setHidden(slug: String, for peerId: PeerId, isHidden: Bool) {
+        let lowercased = slug.lowercased()
+        self.update(for: peerId) { items in
+            if let index = items.firstIndex(where: { $0.slug.lowercased() == lowercased }) {
+                items[index].isHidden = isHidden
+                if isHidden {
+                    items[index].pinnedToTop = false
+                }
+            }
+        }
+    }
+
     public func add(uniqueGift: StarGift.UniqueGift, for peerId: PeerId, pinnedToTop: Bool = true) {
         self.update(for: peerId) { items in
             let lowercased = uniqueGift.slug.lowercased()
             if let index = items.firstIndex(where: { $0.slug.lowercased() == lowercased }) {
                 items[index].uniqueGift = uniqueGift
+                items[index].isHidden = false
             } else {
-                items.insert(WardrobeGiftItem(uniqueGift: uniqueGift, pinnedToTop: pinnedToTop), at: 0)
+                items.insert(WardrobeGiftItem(uniqueGift: uniqueGift, pinnedToTop: pinnedToTop, targetPeerId: peerId.toInt64()), at: 0)
             }
         }
+    }
+
+    public func addMarketplaceNFT(
+        uniqueGift: StarGift.UniqueGift,
+        targetPeerId: PeerId,
+        senderPeerId: PeerId,
+        text: String?,
+        entities: [MessageTextEntity]?,
+        nameHidden: Bool
+    ) {
+        let cleanGift = uniqueGift.withVisualOwner(targetPeerId)
+        self.update(for: targetPeerId) { items in
+            let lowercased = cleanGift.slug.lowercased()
+            let newItem = WardrobeGiftItem(
+                uniqueGift: cleanGift,
+                pinnedToTop: false,
+                isHidden: false,
+                targetPeerId: targetPeerId.toInt64(),
+                senderPeerId: senderPeerId.toInt64(),
+                message: text,
+                entities: entities,
+                nameHidden: nameHidden,
+                isMarketplacePurchase: true
+            )
+            if let index = items.firstIndex(where: { $0.slug.lowercased() == lowercased }) {
+                items[index] = newItem
+            } else {
+                items.insert(newItem, at: 0)
+            }
+        }
+    }
+
+    public func allFakeGifts(accountPeerId: PeerId) -> [GhostFakeGiftEntry] {
+        guard (GhostLicenseManager.shared.activeFeaturesMask & GhostLicenseManager.FeatureBits.giftWardrobe) != 0 else {
+            return []
+        }
+        let accountId = accountPeerId.toInt64()
+        var entries: [GhostFakeGiftEntry] = []
+        self.lock.lock()
+        let wardrobeSnapshot = self.itemsByPeer
+        self.lock.unlock()
+
+        for (peerKey, list) in wardrobeSnapshot {
+            for item in list {
+                let effectiveTarget = item.targetPeerId ?? peerKey
+                if effectiveTarget == accountId || item.senderPeerId == nil || item.senderPeerId == accountId {
+                    var previewFile: TelegramMediaFile?
+                    for attr in item.uniqueGift.attributes {
+                        if case let .model(_, file, _, _) = attr {
+                            previewFile = file
+                            break
+                        }
+                    }
+                    entries.append(GhostFakeGiftEntry(
+                        id: item.id,
+                        title: item.uniqueGift.title,
+                        number: item.uniqueGift.number,
+                        previewFile: previewFile,
+                        targetPeerId: effectiveTarget,
+                        senderPeerId: item.senderPeerId,
+                        isHidden: item.isHidden,
+                        isUnique: true,
+                        uniqueGift: item.uniqueGift,
+                        genericGift: nil,
+                        date: item.addedAt,
+                        pinnedToTop: item.pinnedToTop
+                    ))
+                }
+            }
+        }
+
+        for (peerKey, item) in VisualSentGiftStorage.shared.allItems() {
+            let effectiveTarget = item.targetPeerId ?? peerKey
+            if effectiveTarget == accountId || item.fromPeerId == nil || item.fromPeerId == accountId {
+                entries.append(GhostFakeGiftEntry(
+                    id: item.stableId,
+                    title: item.gift.title ?? "Gift",
+                    number: nil,
+                    previewFile: item.gift.file,
+                    targetPeerId: effectiveTarget,
+                    senderPeerId: item.fromPeerId,
+                    isHidden: item.isHidden,
+                    isUnique: false,
+                    uniqueGift: nil,
+                    genericGift: item.gift,
+                    date: item.date,
+                    pinnedToTop: false
+                ))
+            }
+        }
+
+        return entries.sorted(by: { $0.date > $1.date })
+    }
+
+    public func hiddenFakeGiftsCount(accountPeerId: PeerId) -> Int {
+        return self.allFakeGifts(accountPeerId: accountPeerId).filter(\.isHidden).count
+    }
+
+    public func setFakeGiftHidden(id: String, isHidden: Bool) {
+        if id.hasPrefix("sent:") {
+            let rawId = String(id.dropFirst("sent:".count))
+            if let numericId = Int64(rawId) {
+                VisualSentGiftStorage.shared.setHidden(id: numericId, isHidden: isHidden)
+            }
+            return
+        }
+        self.lock.lock()
+        var updatedMap = self.itemsByPeer
+        var changed = false
+        for (peerKey, var list) in updatedMap {
+            if let idx = list.firstIndex(where: { $0.id == id }) {
+                list[idx].isHidden = isHidden
+                if isHidden {
+                    list[idx].pinnedToTop = false
+                }
+                updatedMap[peerKey] = list
+                changed = true
+                break
+            }
+        }
+        if changed {
+            self.itemsByPeer = updatedMap
+            if let data = try? JSONEncoder().encode(updatedMap) {
+                UserDefaults.standard.set(data, forKey: Self.storageKey)
+            }
+        }
+        self.lock.unlock()
+        if changed {
+            self.itemsPromise.set(updatedMap)
+        }
+    }
+
+    public func showAllHiddenFakeGifts(accountPeerId: PeerId) {
+        let accountId = accountPeerId.toInt64()
+        self.lock.lock()
+        var updatedMap = self.itemsByPeer
+        var changed = false
+        for (peerKey, var list) in updatedMap {
+            var listChanged = false
+            for idx in 0 ..< list.count {
+                let effectiveTarget = list[idx].targetPeerId ?? peerKey
+                if list[idx].isHidden && (effectiveTarget == accountId || list[idx].senderPeerId == nil || list[idx].senderPeerId == accountId) {
+                    list[idx].isHidden = false
+                    listChanged = true
+                }
+            }
+            if listChanged {
+                updatedMap[peerKey] = list
+                changed = true
+            }
+        }
+        if changed {
+            self.itemsByPeer = updatedMap
+            if let data = try? JSONEncoder().encode(updatedMap) {
+                UserDefaults.standard.set(data, forKey: Self.storageKey)
+            }
+        }
+        self.lock.unlock()
+        if changed {
+            self.itemsPromise.set(updatedMap)
+        }
+        VisualSentGiftStorage.shared.showAllHidden()
     }
 
     public func addBatch(_ newItems: [(uniqueGift: StarGift.UniqueGift, pinnedToTop: Bool)], for peerId: PeerId) {
@@ -513,19 +826,27 @@ public final class GiftWardrobeStorage {
         }
     }
 
-    public func asProfileGifts(for peerId: PeerId) -> [ProfileGiftsContext.State.StarGift] {
-        let items = self.items(for: peerId)
+    public func asProfileGifts(for peerId: PeerId, peerMap: [PeerId: EnginePeer] = [:]) -> [ProfileGiftsContext.State.StarGift] {
+        let items = self.visibleFakeGifts(for: peerId)
         let pinned = items.filter { $0.pinnedToTop }
         let unpinned = items.filter { !$0.pinnedToTop }
         return (pinned + unpinned).map { item in
-            ProfileGiftsContext.State.StarGift(
+            let fromPeer: EnginePeer?
+            if item.nameHidden {
+                fromPeer = nil
+            } else if let senderId = item.senderPeerId {
+                fromPeer = peerMap[PeerId(senderId)]
+            } else {
+                fromPeer = nil
+            }
+            return ProfileGiftsContext.State.StarGift(
                 gift: .unique(item.uniqueGift.withVisualOwner(peerId)),
                 reference: nil,
-                fromPeer: nil,
+                fromPeer: fromPeer,
                 date: item.addedAt,
-                text: nil,
-                entities: nil,
-                nameHidden: false,
+                text: item.message,
+                entities: item.entities,
+                nameHidden: item.nameHidden,
                 savedToProfile: true,
                 pinnedToTop: item.pinnedToTop,
                 convertStars: nil,
@@ -638,20 +959,51 @@ public final class GiftWardrobeStorage {
 
 
 public struct VisualSentGift: Equatable, Codable {
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case gift
+        case date
+        case text
+        case hideName
+        case fromPeerId
+        case isHidden
+        case targetPeerId
+    }
+
     public let id: Int64
     public let gift: StarGift.Gift
     public let date: Int32
     public let text: String?
     public let hideName: Bool
     public let fromPeerId: Int64?
+    public var isHidden: Bool
+    public var targetPeerId: Int64?
 
-    public init(gift: StarGift.Gift, text: String?, hideName: Bool, fromPeerId: Int64? = nil) {
+    public var stableId: String {
+        return "sent:\(self.id)"
+    }
+
+    public init(gift: StarGift.Gift, text: String?, hideName: Bool, fromPeerId: Int64? = nil, isHidden: Bool = false, targetPeerId: Int64? = nil) {
         self.id = Int64.random(in: 1 ..< Int64.max)
         self.gift = gift
         self.date = Int32(Date().timeIntervalSince1970)
         self.text = text
         self.hideName = hideName
         self.fromPeerId = fromPeerId
+        self.isHidden = isHidden
+        self.targetPeerId = targetPeerId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(Int64.self, forKey: .id)
+        self.gift = try container.decode(StarGift.Gift.self, forKey: .gift)
+        self.date = try container.decode(Int32.self, forKey: .date)
+        self.text = try container.decodeIfPresent(String.self, forKey: .text)
+        self.hideName = try container.decodeIfPresent(Bool.self, forKey: .hideName) ?? false
+        self.fromPeerId = try container.decodeIfPresent(Int64.self, forKey: .fromPeerId)
+        self.isHidden = try container.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
+        self.targetPeerId = try container.decodeIfPresent(Int64.self, forKey: .targetPeerId)
     }
 }
 
@@ -695,11 +1047,82 @@ public final class VisualSentGiftStorage {
         return value
     }
 
+    public func visibleItems(for peerId: PeerId) -> [VisualSentGift] {
+        return self.items(for: peerId).filter { !$0.isHidden }
+    }
+
+    public func allItems() -> [(peerId: Int64, item: VisualSentGift)] {
+        guard (GhostLicenseManager.shared.activeFeaturesMask & GhostLicenseManager.FeatureBits.visualGiftSending) != 0 else {
+            return []
+        }
+        self.lock.lock()
+        let snapshot = self.itemsByPeer
+        self.lock.unlock()
+        var result: [(peerId: Int64, item: VisualSentGift)] = []
+        for (peerId, list) in snapshot {
+            for item in list {
+                result.append((peerId, item))
+            }
+        }
+        return result
+    }
+
+    public func setHidden(id: Int64, isHidden: Bool) {
+        self.lock.lock()
+        var updated = self.itemsByPeer
+        var changed = false
+        for (peerKey, var list) in updated {
+            if let index = list.firstIndex(where: { $0.id == id }) {
+                list[index].isHidden = isHidden
+                updated[peerKey] = list
+                changed = true
+                break
+            }
+        }
+        if changed {
+            self.itemsByPeer = updated
+            if let data = try? JSONEncoder().encode(updated) {
+                UserDefaults.standard.set(data, forKey: Self.storageKey)
+            }
+        }
+        self.lock.unlock()
+        if changed {
+            self.itemsPromise.set(updated)
+        }
+    }
+
+    public func showAllHidden() {
+        self.lock.lock()
+        var updated = self.itemsByPeer
+        var changed = false
+        for (peerKey, var list) in updated {
+            var listChanged = false
+            for idx in 0 ..< list.count where list[idx].isHidden {
+                list[idx].isHidden = false
+                listChanged = true
+            }
+            if listChanged {
+                updated[peerKey] = list
+                changed = true
+            }
+        }
+        if changed {
+            self.itemsByPeer = updated
+            if let data = try? JSONEncoder().encode(updated) {
+                UserDefaults.standard.set(data, forKey: Self.storageKey)
+            }
+        }
+        self.lock.unlock()
+        if changed {
+            self.itemsPromise.set(updated)
+        }
+    }
+
     public func add(gift: StarGift.Gift, text: String?, hideName: Bool, fromPeerId: PeerId? = nil, for peerId: PeerId) {
         self.lock.lock()
         var updated = self.itemsByPeer
         var list = updated[peerId.toInt64()] ?? []
-        list.insert(VisualSentGift(gift: gift, text: text, hideName: hideName, fromPeerId: fromPeerId?.toInt64()), at: 0)
+        list.insert(VisualSentGift(gift: gift, text: text, hideName: hideName, fromPeerId: fromPeerId?.toInt64(), targetPeerId: peerId.toInt64()), at: 0)
         updated[peerId.toInt64()] = list
         self.itemsByPeer = updated
         if let data = try? JSONEncoder().encode(updated) {
@@ -722,7 +1145,7 @@ public final class VisualSentGiftStorage {
     }
 
     public func asProfileGifts(for peerId: PeerId, peerMap: [PeerId: EnginePeer] = [:]) -> [ProfileGiftsContext.State.StarGift] {
-        return self.items(for: peerId).map { item in
+        return self.visibleItems(for: peerId).map { item in
             let fromPeer: EnginePeer?
             if item.hideName {
                 fromPeer = nil

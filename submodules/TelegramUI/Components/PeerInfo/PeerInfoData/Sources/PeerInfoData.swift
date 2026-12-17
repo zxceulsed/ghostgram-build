@@ -1638,7 +1638,7 @@ public func peerInfoScreenData(
                 if isMyProfile {
                     availablePanes?.insert(.stories, at: 0)
                     if availablePanes != nil, profileGiftsContext != nil, let cachedData = peerView.cachedData as? CachedUserData {
-                        let hasWardrobeGifts = CustomLauncherSettings.shared.current.giftWardrobeEnabled && GiftWardrobeStorage.shared.hasItems(for: peerId) || !VisualSentGiftStorage.shared.items(for: peerId).isEmpty
+                        let hasWardrobeGifts = (CustomLauncherSettings.shared.current.giftWardrobeEnabled || CustomLauncherSettings.shared.current.visualMarketplaceEnabled) && GiftWardrobeStorage.shared.hasItems(for: peerId) || !VisualSentGiftStorage.shared.visibleItems(for: peerId).isEmpty
                         if (cachedData.starGiftsCount ?? 0) > 0 || hasWardrobeGifts {
                             availablePanes?.insert(.gifts, at: 1)
                         }
@@ -1652,7 +1652,7 @@ public func peerInfoScreenData(
                     }
                     
                     if availablePanes != nil, profileGiftsContext != nil, let cachedData = peerView.cachedData as? CachedUserData, peerView.peerId != context.account.peerId {
-                        let hasWardrobeGifts = CustomLauncherSettings.shared.current.giftWardrobeEnabled && GiftWardrobeStorage.shared.hasItems(for: peerId) || !VisualSentGiftStorage.shared.items(for: peerId).isEmpty
+                        let hasWardrobeGifts = (CustomLauncherSettings.shared.current.giftWardrobeEnabled || CustomLauncherSettings.shared.current.visualMarketplaceEnabled) && GiftWardrobeStorage.shared.hasItems(for: peerId) || !VisualSentGiftStorage.shared.visibleItems(for: peerId).isEmpty
                         if (cachedData.starGiftsCount ?? 0) > 0 || hasWardrobeGifts {
                             availablePanes?.insert(.gifts, at: hasStories ? 1 : 0)
                         }
@@ -2017,7 +2017,7 @@ public func peerInfoScreenData(
                     }
                     
                     if availablePanes != nil, let cachedData = peerView.cachedData as? CachedChannelData {
-                        let hasWardrobeGifts = CustomLauncherSettings.shared.current.giftWardrobeEnabled && GiftWardrobeStorage.shared.hasItems(for: peerId) || !VisualSentGiftStorage.shared.items(for: peerId).isEmpty
+                        let hasWardrobeGifts = (CustomLauncherSettings.shared.current.giftWardrobeEnabled || CustomLauncherSettings.shared.current.visualMarketplaceEnabled) && GiftWardrobeStorage.shared.hasItems(for: peerId) || !VisualSentGiftStorage.shared.visibleItems(for: peerId).isEmpty
                         if (cachedData.starGiftsCount ?? 0) > 0 || (profileGiftsState.count ?? 0) > 0 || forceHasGifts || hasWardrobeGifts {
                             availablePanes?.insert(.gifts, at: hasStories ? 1 : 0)
                         }

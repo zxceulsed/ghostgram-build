@@ -2314,9 +2314,14 @@ private final class ProfileGiftsContextImpl {
         |> mapToSignal { _, _, _ -> Signal<[PeerId: EnginePeer], NoError> in
             var peerIds = Set<PeerId>()
             peerIds.insert(visualAccount.peerId)
-            for item in VisualSentGiftStorage.shared.items(for: visualTargetPeerId) {
+            for item in VisualSentGiftStorage.shared.visibleItems(for: visualTargetPeerId) {
                 if let fromId = item.fromPeerId {
                     peerIds.insert(PeerId(fromId))
+                }
+            }
+            for item in GiftWardrobeStorage.shared.visibleFakeGifts(for: visualTargetPeerId) {
+                if let senderId = item.senderPeerId {
+                    peerIds.insert(PeerId(senderId))
                 }
             }
             return visualAccount.postbox.transaction { transaction -> [PeerId: EnginePeer] in
@@ -3188,10 +3193,10 @@ private final class ProfileGiftsContextImpl {
         var effectiveDataState = useMainData ? self.dataState : self.filteredDataState
         
         let launcherSettings = CustomLauncherSettings.shared.current
-        if launcherSettings.giftWardrobeEnabled {
-            let wardrobeGifts = GiftWardrobeStorage.shared.asProfileGifts(for: self.peerId)
-            if !wardrobeGifts.isEmpty || self.peerId == self.account.peerId {
-                if launcherSettings.giftWardrobeHideRealGifts {
+        if launcherSettings.giftWardrobeEnabled || launcherSettings.visualMarketplaceEnabled {
+            let wardrobeGifts = GiftWardrobeStorage.shared.asProfileGifts(for: self.peerId, peerMap: self.visualPeers)
+            if !wardrobeGifts.isEmpty || (launcherSettings.giftWardrobeEnabled && self.peerId == self.account.peerId) {
+                if launcherSettings.giftWardrobeEnabled && launcherSettings.giftWardrobeHideRealGifts {
                     effectiveGifts = wardrobeGifts
                     effectiveCount = Int32(wardrobeGifts.count)
                     effectiveDataState = .ready(canLoadMore: false, nextOffset: nil)

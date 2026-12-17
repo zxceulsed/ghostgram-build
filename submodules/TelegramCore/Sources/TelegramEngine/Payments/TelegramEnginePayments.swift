@@ -377,6 +377,64 @@ public extension TelegramEngine {
                 let _ = transaction.addMessages([localMessage], location: .Random)
             }
         }
+
+        public func sendLocalGiftUniqueNFTMessage(
+            peerId: EnginePeer.Id,
+            uniqueGift: StarGift.UniqueGift,
+            text: String?,
+            entities: [MessageTextEntity]?,
+            nameHidden: Bool
+        ) -> Signal<Void, NoError> {
+            let accountPeerId = self.account.peerId
+            let timestamp = Int32(Date().timeIntervalSince1970)
+            let cleanGift = uniqueGift.withVisualOwner(peerId)
+            let localMessage = StoreMessage(
+                peerId: peerId,
+                namespace: Namespaces.Message.Local,
+                customStableId: nil,
+                globallyUniqueId: nil,
+                groupingKey: nil,
+                threadId: nil,
+                timestamp: timestamp,
+                flags: [],
+                tags: [],
+                globalTags: [],
+                localTags: [],
+                forwardInfo: nil,
+                authorId: accountPeerId,
+                text: "",
+                attributes: [],
+                media: [
+                    TelegramMediaAction(action: .starGiftUnique(
+                        gift: .unique(cleanGift),
+                        isUpgrade: false,
+                        isTransferred: true,
+                        savedToProfile: true,
+                        canExportDate: nil,
+                        transferStars: nil,
+                        isRefunded: false,
+                        isPrepaidUpgrade: false,
+                        peerId: peerId,
+                        senderId: accountPeerId,
+                        savedId: nil,
+                        resaleAmount: nil,
+                        canTransferDate: nil,
+                        canResaleDate: nil,
+                        dropOriginalDetailsStars: nil,
+                        assigned: false,
+                        fromOffer: false,
+                        canCraftAt: nil,
+                        isCrafted: false,
+                        text: text,
+                        entities: entities,
+                        nameHidden: nameHidden
+                    ))
+                ]
+            )
+            return self.account.postbox.transaction { transaction -> Void in
+                let _ = transaction.addMessages([localMessage], location: .Random)
+            }
+        }
     }
 }
 
