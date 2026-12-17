@@ -1303,8 +1303,8 @@ private final class GiftViewSheetContent: CombinedComponent {
             controller.push(introController)
         }
         
-        private func isLocalVisualUniqueGift(_ gift: StarGift.UniqueGift, arguments: GiftViewScreen.Subject.Arguments) -> Bool {
-            guard arguments.reference == nil else {
+        private func isLocalVisualUniqueGift(_ gift: StarGift.UniqueGift) -> Bool {
+            guard let arguments = self.subject.arguments, arguments.reference == nil else {
                 return false
             }
             let targetPeerId = arguments.peerId ?? self.context.account.peerId
@@ -1329,7 +1329,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             guard let arguments = self.subject.arguments, let controller = self.getController(), case let .unique(uniqueGift) = arguments.gift else {
                 return
             }
-            if self.isLocalVisualUniqueGift(uniqueGift, arguments: arguments) {
+            if self.isLocalVisualUniqueGift(uniqueGift) {
                 self.presentLocalVisualActionBlocked()
                 return
             }
@@ -1961,7 +1961,7 @@ private final class GiftViewSheetContent: CombinedComponent {
         }
         
         func transferGift() {
-            if let arguments = self.subject.arguments, case let .unique(gift) = arguments.gift, self.isLocalVisualUniqueGift(gift, arguments: arguments) {
+            if let arguments = self.subject.arguments, case let .unique(gift) = arguments.gift, self.isLocalVisualUniqueGift(gift) {
                 (self.getController() as? GiftViewScreen)?.dismissAllTooltips()
                 self.presentLocalVisualActionBlocked()
                 return
@@ -2050,7 +2050,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             guard let arguments = self.subject.arguments, case let .unique(gift) = arguments.gift, let controller = self.getController() as? GiftViewScreen else {
                 return
             }
-            if self.isLocalVisualUniqueGift(gift, arguments: arguments) {
+            if self.isLocalVisualUniqueGift(gift) {
                 controller.dismissAllTooltips()
                 self.presentLocalVisualActionBlocked()
                 return
@@ -2587,7 +2587,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                             }
                         })
                     })))
-                } else if self.isLocalVisualUniqueGift(gift, arguments: arguments) {
+                } else if self.isLocalVisualUniqueGift(gift) {
                     let ownerPeerId = arguments.peerId ?? self.context.account.peerId
                     let pinnedToTop = arguments.pinnedToTop ?? false
                     items.append(.action(ContextMenuActionItem(text: pinnedToTop ? strings.PeerInfo_Gifts_Context_Unpin : strings.PeerInfo_Gifts_Context_Pin, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: pinnedToTop ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor) }, action: { [weak self, weak controller] c, _ in
@@ -2825,7 +2825,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             self.inWearPreview = false
             self.updated(transition: .spring(duration: 0.4))
             
-            if let arguments = self.subject.arguments, self.isLocalVisualUniqueGift(uniqueGift, arguments: arguments) {
+            if self.isLocalVisualUniqueGift(uniqueGift) {
                 var modelFileId: Int64?
                 var patternFileId: Int64?
                 var innerColor: Int32 = 0
@@ -2884,7 +2884,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             self.pendingWear = false
             self.updated(transition: .spring(duration: 0.4))
             
-            if let arguments = self.subject.arguments, case let .unique(uniqueGift) = arguments.gift, self.isLocalVisualUniqueGift(uniqueGift, arguments: arguments) {
+            if let arguments = self.subject.arguments, case let .unique(uniqueGift) = arguments.gift, self.isLocalVisualUniqueGift(uniqueGift) {
                 GhostAccountStore.shared.updatePremiumOverlay(for: self.context.account.peerId) { overlay in
                     overlay.hasEmojiStatusOverride = false
                     overlay.emojiStatus = nil
