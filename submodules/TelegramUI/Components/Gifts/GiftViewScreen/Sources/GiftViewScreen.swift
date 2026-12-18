@@ -2627,7 +2627,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         let contactController = self.context.sharedContext.makeContactSelectionController(ContactSelectionControllerParams(
                             context: self.context,
                             mode: .generic,
-                            title: { $0.Gift_Options_Title }
+                            title: { $0.Gift_Send_Send }
                         ))
                         let _ = (contactController.result
                         |> take(1)
